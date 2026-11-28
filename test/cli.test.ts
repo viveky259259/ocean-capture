@@ -72,12 +72,12 @@ test("capture then why: a line is traced to its commit, chat and request, in a r
     "a hand-made commit is tied to the chat that edited its file",
   );
 
-  const text = repo.wake(["why", "src/money.js:2"]);
+  const text = repo.run(["why", "src/money.js:2"]);
   assert.equal(text.status, 0);
   assert.match(text.stdout, new RegExp(`commit ${claudeCommit.slice(0, 7)} .*"round refunds to the nearest paise"`));
   assert.match(text.stdout, new RegExp(`chat ${CLAUDE} \\(Claude Code\\), request 1, link: the chat ran this commit`));
   assert.match(text.stdout, /asked: "refunds should round to the nearest paise, not truncate"/);
-  assert.match(text.stdout, new RegExp(`read:  wake show ${CLAUDE} \\d+-\\d+`));
+  assert.match(text.stdout, new RegExp(`read:  capture show ${CLAUDE} \\d+-\\d+`));
 
   const file = repo.json<WhyResult>(["why", "src/money.js"]);
   assert.deepEqual(
@@ -93,23 +93,23 @@ test("capture then why: a line is traced to its commit, chat and request, in a r
 test("the store stays out of git: ignored through .git/info/exclude, with .gitignore untouched", (t) => {
   const repo = createTestRepo(t);
   story(repo);
-  repo.wake(["capture"]);
-  assert.ok(existsSync(join(repo.root, ".wake", "sessions", `${CLAUDE}.json`)));
+  repo.run(["capture"]);
+  assert.ok(existsSync(join(repo.root, ".capture", "sessions", `${CLAUDE}.json`)));
   assert.equal(git(repo.root, "status", "--porcelain").trim(), "");
-  assert.match(readFileSync(join(repo.root, ".git", "info", "exclude"), "utf8"), /^\/\.wake\/$/m);
+  assert.match(readFileSync(join(repo.root, ".git", "info", "exclude"), "utf8"), /^\/\.capture\/$/m);
   assert.equal(existsSync(join(repo.root, ".gitignore")), false);
 
   // Removing the line is how a person opts in to committing the store; a later capture does not put it back.
   const exclude = join(repo.root, ".git", "info", "exclude");
-  writeFileSync(exclude, readFileSync(exclude, "utf8").replace("/.wake/\n", ""));
-  repo.wake(["capture"]);
-  assert.doesNotMatch(readFileSync(exclude, "utf8"), /^\/\.wake\/$/m);
+  writeFileSync(exclude, readFileSync(exclude, "utf8").replace("/.capture/\n", ""));
+  repo.run(["capture"]);
+  assert.doesNotMatch(readFileSync(exclude, "utf8"), /^\/\.capture\/$/m);
 });
 
 test("why follows a line that later commits moved, and a file that was renamed", (t) => {
   const repo = createTestRepo(t);
   const { claudeCommit } = story(repo);
-  repo.wake(["capture"]);
+  repo.run(["capture"]);
 
   // A later hand-made commit, long after both chats, pushes the refund line from 2 to 6 and renames the file.
   const current = readFileSync(join(repo.root, "src/money.js"), "utf8");
@@ -124,7 +124,7 @@ test("why follows a line that later commits moved, and a file that was renamed",
   assert.equal(moved.commits[0]?.path, "src/money.js");
   assert.equal(moved.commits[0]?.chats[0]?.id, CLAUDE);
 
-  const added = repo.wake(["why", "src/payments.js:1"]);
+  const added = repo.run(["why", "src/payments.js:1"]);
   assert.equal(added.status, 1, "a line no chat wrote is reported as unexplained");
   assert.match(added.stdout, new RegExp(`commit ${header.slice(0, 7)}`));
   assert.match(added.stdout, /no stored chat explains this commit/);
@@ -156,7 +156,7 @@ test("capture can run mid-chat and again later: the stored chat is updated and n
     .write(repo.claudeHome);
   writeRepoFile(repo.root, "src/money.js", ROUNDED.replace("Math.round(amount)", "Math.round(amount * UNIT) / UNIT"));
   commitAll(repo.root, "name the unit", 230);
-  repo.wake(["capture"]);
+  repo.run(["capture"]);
   const followUp = repo.json<WhyResult>(["why", "src/money.js:2"]);
   assert.equal(followUp.commits[0]?.chats[0]?.request?.text, "yes, and name the constant");
   assert.deepEqual(followUp.commits[0]?.chats[0]?.earlier.map((request) => request.n), [1]);
@@ -179,7 +179,7 @@ test("a commit made while a chat ran, with nothing else tying them, is a weak li
   new ClaudeChat("99999999-0000-0000-0000-00000000abcd", repo.root).user(5, "explain the folder layout").say(60, "src holds the code.").write(repo.claudeHome);
   writeRepoFile(repo.root, "README.md", "# project\n\nNotes.\n");
   const readme = commitAll(repo.root, "notes", 50);
-  repo.wake(["capture"]);
+  repo.run(["capture"]);
 
   const refund = repo.json<WhyResult>(["why", "src/money.js:2"]);
   assert.equal(refund.commits[0]?.sha, claudeCommit);
@@ -188,7 +188,7 @@ test("a commit made while a chat ran, with nothing else tying them, is a weak li
   const notes = repo.json<WhyResult>(["why", "README.md:3"]);
   assert.equal(notes.commits[0]?.sha, readme);
   assert.deepEqual(notes.commits[0]?.chats.map((chat) => [chat.id, chat.link]), [["claude-000000abcd", "time"]]);
-  assert.match(repo.wake(["why", "README.md:3"]).stdout, /weak: the commit was made while the chat was running/);
+  assert.match(repo.run(["why", "README.md:3"]).stdout, /weak: the commit was made while the chat was running/);
 });
 
 test("chats of other folders are not captured, and an edit that failed changes nothing", (t) => {
@@ -235,9 +235,9 @@ test("secrets are blanked before anything is written, and env files never reach 
 
   const report = repo.json<CaptureReport>(["capture"]);
   assert.ok(report.redactions >= 5, `expected several redactions, got ${report.redactions}`);
-  const stored = readdirSync(join(repo.root, ".wake"), { recursive: true, encoding: "utf8" })
+  const stored = readdirSync(join(repo.root, ".capture"), { recursive: true, encoding: "utf8" })
     .filter((name) => name.endsWith(".json") && name !== "cache.json")
-    .map((name) => readFileSync(join(repo.root, ".wake", name), "utf8"))
+    .map((name) => readFileSync(join(repo.root, ".capture", name), "utf8"))
     .join("\n");
   for (const [name, secret] of Object.entries(secrets)) assert.ok(!stored.includes(secret), `${name} reached the store`);
   assert.ok(!stored.includes(repo.home), "the home folder is written as ~");
@@ -247,35 +247,35 @@ test("secrets are blanked before anything is written, and env files never reach 
   assert.match(stored, /\[redacted: AWS access key\]/);
 
   // What the commands print comes from the store, so it is clean too.
-  const shown = repo.wake(["show", CLAUDE, "1-99", "--full"]).stdout + repo.wake(["search", "deploy", "key"]).stdout;
+  const shown = repo.run(["show", CLAUDE, "1-99", "--full"]).stdout + repo.run(["search", "deploy", "key"]).stdout;
   for (const secret of Object.values(secrets)) assert.ok(!shown.includes(secret));
 });
 
 test("--no-thinking and --no-tool-output drop both before writing, are remembered, and keep the commit link", (t) => {
   const repo = createTestRepo(t);
   const { claudeCommit } = story(repo);
-  repo.wake(["capture"]);
+  repo.run(["capture"]);
   const kinds = (): string[] => repo.json<StoredSession>(["show", CLAUDE]).events.map((event) => event.kind);
   assert.ok(kinds().includes("thinking") && kinds().includes("result"));
 
-  repo.wake(["capture", "--no-thinking", "--no-tool-output"]);
+  repo.run(["capture", "--no-thinking", "--no-tool-output"]);
   assert.deepEqual(kinds(), ["system", "user", "tool", "tool", "assistant", "user", "assistant"]);
-  assert.doesNotMatch(readFileSync(join(repo.root, ".wake", "sessions", `${CLAUDE}.json`), "utf8"), /Math\.floor truncates|file has been updated/);
+  assert.doesNotMatch(readFileSync(join(repo.root, ".capture", "sessions", `${CLAUDE}.json`), "utf8"), /Math\.floor truncates|file has been updated/);
 
-  repo.wake(["capture"]);
+  repo.run(["capture"]);
   assert.ok(!kinds().includes("thinking"), "the choice is remembered by later captures, as the hook's would be");
   const refund = repo.json<WhyResult>(["why", "src/money.js:2"]);
   assert.equal(refund.commits[0]?.sha, claudeCommit);
   assert.equal(refund.commits[0]?.chats[0]?.link, "commit-output", "the commit id was read from the output before it was dropped");
 
-  repo.wake(["capture", "--thinking", "--tool-output"]);
+  repo.run(["capture", "--thinking", "--tool-output"]);
   assert.ok(kinds().includes("thinking") && kinds().includes("result"));
 });
 
 test("search ranks requests by their words over the whole chat text; show prints a range", (t) => {
   const repo = createTestRepo(t);
   story(repo);
-  repo.wake(["capture"]);
+  repo.run(["capture"]);
 
   const hits = repo.json<{ hits: SearchHit[] }>(["search", "round", "paise"]).hits;
   assert.equal(hits[0]?.id, CLAUDE);
@@ -288,17 +288,17 @@ test("search ranks requests by their words over the whole chat text; show prints
   assert.deepEqual(deep.map((hit) => [hit.id, hit.request.n]), [[CLAUDE, 1]]);
   assert.match(deep[0]?.snippet ?? "", /truncates/);
 
-  const none = repo.wake(["search", "kubernetes"]);
+  const none = repo.run(["search", "kubernetes"]);
   assert.equal(none.status, 1);
   assert.match(none.stdout, /No stored request mentions/);
 
-  const summary = repo.wake(["show", "6f7a8b"]);
+  const summary = repo.run(["show", "6f7a8b"]);
   assert.equal(summary.status, 0);
   assert.match(summary.stdout, /1\. events 2-\d+  refunds should round/);
   const range = repo.json<{ events: { n: number; kind: string; text: string }[] }>(["show", CLAUDE, "2-3"]);
   assert.deepEqual(range.events.map((event) => [event.n, event.kind]), [[2, "user"], [3, "thinking"]]);
-  assert.match(repo.wake(["show", CLAUDE, "4"]).stdout, /^\[4\] tool Edit/);
-  assert.match(repo.wake(["list"]).stdout, new RegExp(`${CODEX}.*\\n${CLAUDE}|${CLAUDE}.*\\n${CODEX}`));
+  assert.match(repo.run(["show", CLAUDE, "4"]).stdout, /^\[4\] tool Edit/);
+  assert.match(repo.run(["list"]).stdout, new RegExp(`${CODEX}.*\\n${CLAUDE}|${CLAUDE}.*\\n${CODEX}`));
 });
 
 test("hook install keeps an existing hook, captures after a commit, and remove restores the file", (t) => {
@@ -309,10 +309,10 @@ test("hook install keeps an existing hook, captures after a commit, and remove r
   writeFileSync(hook, original);
   chmodSync(hook, 0o755);
 
-  assert.equal(repo.wake(["hook", "install"]).status, 0);
-  assert.equal(repo.wake(["hook", "install"]).status, 0, "installing twice is harmless");
-  assert.equal(readFileSync(hook, "utf8").split("# >>> wake").length, 2);
-  assert.match(repo.wake(["hook", "status"]).stdout, /^Installed/);
+  assert.equal(repo.run(["hook", "install"]).status, 0);
+  assert.equal(repo.run(["hook", "install"]).status, 0, "installing twice is harmless");
+  assert.equal(readFileSync(hook, "utf8").split("# >>> capture").length, 2);
+  assert.match(repo.run(["hook", "status"]).stdout, /^Installed/);
 
   new ClaudeChat(CLAUDE_ID, repo.root)
     .user(10, "refunds should round to the nearest paise, not truncate")
@@ -323,39 +323,39 @@ test("hook install keeps an existing hook, captures after a commit, and remove r
   // The hook runs the same CLI the test does, with the fixture home.
   execFileSync("git", ["commit", "-q", "-m", "round refunds"], {
     cwd: repo.root,
-    env: { ...process.env, HOME: repo.home, USERPROFILE: repo.home, WAKE_CLAUDE_HOME: repo.claudeHome, WAKE_CODEX_HOME: repo.codexHome, GIT_COMMITTER_DATE: at(60), GIT_AUTHOR_DATE: at(60) },
+    env: { ...process.env, HOME: repo.home, USERPROFILE: repo.home, CAPTURE_CLAUDE_HOME: repo.claudeHome, CAPTURE_CODEX_HOME: repo.codexHome, GIT_COMMITTER_DATE: at(60), GIT_AUTHOR_DATE: at(60) },
     stdio: ["ignore", "pipe", "pipe"],
   });
   assert.ok(existsSync(join(repo.root, ".git", "mine-ran")), "the hook that was there still runs");
   assert.equal(repo.json<WhyResult>(["why", "src/money.js:2"]).commits[0]?.chats[0]?.id, CLAUDE, "the commit itself triggered the capture");
 
-  assert.match(repo.wake(["hook", "remove"]).stdout, /^Removed/);
+  assert.match(repo.run(["hook", "remove"]).stdout, /^Removed/);
   assert.equal(readFileSync(hook, "utf8"), original);
-  assert.match(repo.wake(["hook", "remove"]).stdout, /not installed/);
+  assert.match(repo.run(["hook", "remove"]).stdout, /not installed/);
 
-  // A hook file Wake made itself is deleted again.
+  // A hook file Capture made itself is deleted again.
   writeFileSync(hook, "");
   execFileSync("rm", [hook]);
-  repo.wake(["hook", "install"]);
-  repo.wake(["hook", "remove"]);
+  repo.run(["hook", "install"]);
+  repo.run(["hook", "remove"]);
   assert.equal(existsSync(hook), false);
 });
 
 test("errors say what to do, with the documented exit codes", (t) => {
   const repo = createTestRepo(t);
   const expectError = (args: string[], status: number, message: RegExp, cwd?: string): void => {
-    const result = repo.wake(args, cwd);
+    const result = repo.run(args, cwd);
     assert.equal(result.status, status, `${args.join(" ")}: ${result.stdout}${result.stderr}`);
     assert.match(result.stderr, message);
     assert.ok(result.stderr.trim().split("\n").length >= 2, "an error comes with a next step");
   };
-  expectError(["why", "src/money.js:2"], 4, /No stored chats yet[\s\S]*wake capture/);
+  expectError(["why", "src/money.js:2"], 4, /No stored chats yet[\s\S]*capture/);
   expectError(["capture"], 3, /not inside a git repository[\s\S]*git init/, repo.home);
   expectError(["frobnicate"], 2, /Unknown command 'frobnicate'/);
   expectError(["capture", "--since", "soon"], 2, /--since must be a whole number/);
   expectError(["capture", "--agent", "hal"], 2, /Unknown agent 'hal'[\s\S]*claude-code, codex/);
 
-  const empty = repo.wake(["capture"]);
+  const empty = repo.run(["capture"]);
   assert.equal(empty.status, 0);
   assert.match(empty.stdout, /No chat of this repository was found[\s\S]*Start a chat with a coding agent/);
 
@@ -363,20 +363,20 @@ test("errors say what to do, with the documented exit codes", (t) => {
   expectError(["why", "src/money.js:999"], 2, /has no line 999/);
   expectError(["why", "src/nope.js:1"], 2, /does not exist/);
   expectError(["why", join(repo.home, "x.js")], 2, /not a file inside/);
-  expectError(["show", "claude-nope"], 1, /No stored chat matches[\s\S]*wake list/);
+  expectError(["show", "claude-nope"], 1, /No stored chat matches[\s\S]*capture list/);
   expectError(["search"], 2, /search needs at least one word/);
-  assert.equal(repo.wake(["why", "src/money.js:2"]).status, 1, "a line no chat explains exits 1");
-  assert.match(repo.wake(["--help"]).stdout, /Usage: wake/);
-  assert.match(repo.wake(["status"]).stdout, /Store: .*\.wake/);
+  assert.equal(repo.run(["why", "src/money.js:2"]).status, 1, "a line no chat explains exits 1");
+  assert.match(repo.run(["--help"]).stdout, /Usage: capture/);
+  assert.match(repo.run(["status"]).stdout, /Store: .*\.capture/);
 });
 
 test("a store outside the repository leaves the repository untouched", (t) => {
   const repo = createTestRepo(t);
   story(repo);
-  const store = join(repo.home, "wake-store");
-  assert.equal(repo.wake(["capture", "--store", store]).status, 0);
-  assert.equal(existsSync(join(repo.root, ".wake")), false);
-  assert.doesNotMatch(readFileSync(join(repo.root, ".git", "info", "exclude"), "utf8"), /wake/i);
+  const store = join(repo.home, "capture-store");
+  assert.equal(repo.run(["capture", "--store", store]).status, 0);
+  assert.equal(existsSync(join(repo.root, ".capture")), false);
+  assert.doesNotMatch(readFileSync(join(repo.root, ".git", "info", "exclude"), "utf8"), /capture/i);
   assert.equal(repo.json<WhyResult>(["why", "src/money.js:2", "--store", store]).commits[0]?.chats[0]?.id, CLAUDE);
 });
 

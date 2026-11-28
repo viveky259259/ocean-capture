@@ -1,24 +1,24 @@
-# Wake
+# Capture
 
 Keeps your coding-agent chats next to the commits and lines they produced, so you can later ask
 **which chat changed this line, and why**.
 
 ```
-$ wake why src/money.ts:2
+$ capture why src/money.ts:2
 src/money.ts:2
   commit 3f9c2ab  2026-11-28  Pat  "round refunds to the nearest paise"
     chat claude-5e6f7a8b9c (Claude Code), request 2, link: the chat ran this commit
     asked: "refunds should round to the nearest paise, not truncate"
-    read:  wake show claude-5e6f7a8b9c 6-11
+    read:  capture show claude-5e6f7a8b9c 6-11
 ```
 
 It needs git and Node, nothing else: no account, no server, no API key, no model, and no network
-call anywhere. The name is Wake (the trail a ship leaves on the water), approved by the owner on
-28 Nov 2026; the repository folder is still `session-capture`.
+call anywhere. The owner named it Capture on 28 Nov 2026 (an earlier draft called it Wake). The package is
+`ocean-capture`, the command is `capture`, and the repository folder is `session-capture`.
 
 ## Design (v0.1)
 
-Wake is a new Ocean tool. It is not part of Ambient and does not depend on it or on Entire. It
+Capture is a new Ocean tool. It is not part of Ambient and does not depend on it or on Entire. It
 borrows ideas from both.
 
 ### Taken from Ambient's agent history (MIT, same owner)
@@ -48,15 +48,15 @@ borrows ideas from both.
 | Accounts, login, a hosted search service, a team store (Ambient's S3 store, Entire's checkpoint remote) | A workshop attendee must get an answer in minutes with nothing to sign up for, and nothing should leave the laptop by default |
 | A model: answer writing, summary cards, semantic search | No API key and no cost; raw-text search measured better than local distillation |
 | Agent-side hooks (both references install hooks into the agent) | Reading the transcripts the agents already write needs no change to the agent and works for chats that happened before install |
-| Checkpoints as git refs or a branch, rewind and resume | Wake explains code; it does not restore it. Git already does that |
-| Needing an `origin` remote (Ambient names a repository by it) | A student's fresh `git init` has none. Wake keys everything to the local repository |
+| Checkpoints as git refs or a branch, rewind and resume | Capture explains code; it does not restore it. Git already does that |
+| Needing an `origin` remote (Ambient names a repository by it) | A student's fresh `git init` has none. Capture keys everything to the local repository |
 | macOS-only pieces (launch agents, Keychain, notifications) | Attendees bring Windows and Linux laptops |
 | An HTML page per chat, pull-request comments | Not needed for the first answer |
 
 ### Storage format
 
-Everything is under `.wake/` at the top of the repository (or the folder given with `--store`).
-The first capture adds `/.wake/` to `.git/info/exclude`, so git ignores it without touching
+Everything is under `.capture/` at the top of the repository (or the folder given with `--store`).
+The first capture adds `/.capture/` to `.git/info/exclude`, so git ignores it without touching
 `.gitignore`.
 
 | File | What it holds |
@@ -82,19 +82,19 @@ A file a chat edited that no commit carries yet is still reported by `why`, as a
 
 ### Privacy model
 
-- **Local by default.** The store is inside the repository, ignored by git, and Wake never opens a
+- **Local by default.** The store is inside the repository, ignored by git, and Capture never opens a
   network connection. Nothing leaves the laptop unless you copy the folder or remove the ignore line yourself.
-- **Read-only on the agents.** Wake only reads the transcripts the agents already keep in your home
+- **Read-only on the agents.** Capture only reads the transcripts the agents already keep in your home
   folder. It never edits them and changes no agent setting.
 - **Redaction before writing.** Every string passes through the redactor at the one place that
   writes a chat to disk. It blanks API keys and tokens in their known shapes, private keys,
   authorization headers, JSON web tokens, passwords in URLs and after `curl -u`, `NAME_TOKEN=value`
   style assignments, credential-named JSON and config fields, and the whole content of any `.env`
   file a tool read or wrote. Your home folder is written as `~`.
-- **Pattern redaction is a net, not a guarantee.** A secret in a shape Wake does not know is stored
-  as it was. Treat `.wake/` like the transcripts it came from: private. Do not commit or share it
+- **Pattern redaction is a net, not a guarantee.** A secret in a shape Capture does not know is stored
+  as it was. Treat `.capture/` like the transcripts it came from: private. Do not commit or share it
   without reading it.
-- **Store less if you want.** `wake capture --no-thinking --no-tool-output` drops the agent's
+- **Store less if you want.** `capture --no-thinking --no-tool-output` drops the agent's
   thinking and every tool's output before writing. The choice is remembered for later captures.
 
 ## Install
@@ -102,7 +102,7 @@ A file a chat edited that no commit carries yet is still reported by `why`, as a
 Requires Node 22.18 or later and git.
 
 ```bash
-npm install -g ./ocean-wake-0.1.0.tgz
+npm install -g ./ocean-capture-0.1.0.tgz
 ```
 
 The tarball is built with `npm pack` in this repository (it contains only compiled JavaScript and
@@ -116,21 +116,21 @@ npm install && npm run build && npm link
 
 ```bash
 cd your-repo
-wake capture                 # read this repository's chats into .wake/ (run it any time, also mid-chat)
-wake why src/money.ts:2      # the chat and commit behind one line
-wake why src/money.ts        # ...or behind a whole file
-wake search rounding refund  # find past requests by their words
-wake show claude-5e6f7a8b9c 6-11   # read events 6 to 11 of a stored chat
-wake list                    # every stored chat
-wake hook install            # capture after every commit; `wake hook remove` undoes it
-wake status                  # where the store is, what is in it, where it looks for chats
+capture                      # read this repository's chats into .capture/ (any time, also mid-chat)
+capture why src/money.ts:2      # the chat and commit behind one line
+capture why src/money.ts        # ...or behind a whole file
+capture search rounding refund  # find past requests by their words
+capture show claude-5e6f7a8b9c 6-11   # read events 6 to 11 of a stored chat
+capture list                    # every stored chat
+capture hook install            # capture after every commit; `capture hook remove` undoes it
+capture status                  # where the store is, what is in it, where it looks for chats
 ```
 
 | Option | Meaning |
 | --- | --- |
 | `--json` | Machine-readable output (`why`, `search`, `show`, `list`, `capture`, `status`) |
 | `--repo <path>` | Repository to work in (default: current folder) |
-| `--store <path>` | Store folder (default: `.wake` in the repository; also `WAKE_STORE`) |
+| `--store <path>` | Store folder (default: `.capture` in the repository; also `CAPTURE_STORE`) |
 | `--since <days\|all>` | `capture`: only transcripts changed in the last N days (default 30) |
 | `--agent <name>` | `capture`: only this agent (`claude-code`, `codex`); repeatable |
 | `--no-thinking`, `--no-tool-output` | `capture`: drop agent thinking / tool output before writing (remembered) |
@@ -141,9 +141,9 @@ wake status                  # where the store is, what is in it, where it looks
 Exit codes: `0` done, `1` nothing found (no chat explains the line, no search hit), `2` wrong usage,
 `3` not a git repository or git failed, `4` the store is missing or unreadable. Every error says what to do next.
 
-Where Wake looks for chats: Claude Code in `~/.claude/projects` (or `CLAUDE_CONFIG_DIR`), Codex CLI in
-`~/.codex/sessions` and `~/.codex/archived_sessions` (or `CODEX_HOME`). `WAKE_CLAUDE_HOME` and
-`WAKE_CODEX_HOME` override both.
+Where Capture looks for chats: Claude Code in `~/.claude/projects` (or `CLAUDE_CONFIG_DIR`), Codex CLI in
+`~/.codex/sessions` and `~/.codex/archived_sessions` (or `CODEX_HOME`). `CAPTURE_CLAUDE_HOME` and
+`CAPTURE_CODEX_HOME` override both.
 
 ## Adding an agent
 

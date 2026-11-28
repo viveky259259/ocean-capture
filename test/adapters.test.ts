@@ -10,10 +10,10 @@ import type { DiscoverOptions } from "../src/adapters/types.ts";
 import { ClaudeChat, CodexChat } from "./helpers/transcripts.ts";
 
 function fixtureHome(t: TestContext): { home: string; options: DiscoverOptions; warnings: string[] } {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), "wake-adapter-")));
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "capture-adapter-")));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const warnings: string[] = [];
-  const env = { WAKE_CLAUDE_HOME: join(home, ".claude"), WAKE_CODEX_HOME: join(home, ".codex") };
+  const env = { CAPTURE_CLAUDE_HOME: join(home, ".claude"), CAPTURE_CODEX_HOME: join(home, ".codex") };
   return { home, warnings, options: { home, env, sinceMs: null, warn: (message) => void warnings.push(message) } };
 }
 

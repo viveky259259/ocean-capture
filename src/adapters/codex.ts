@@ -40,7 +40,7 @@ const HEAD_BYTES = 128 * 1024;
 const MAX_BYTES = 256 * 1024 * 1024;
 
 function base(options: Pick<DiscoverOptions, "home" | "env">): string {
-  return options.env["WAKE_CODEX_HOME"] ?? options.env["CODEX_HOME"] ?? join(options.home, ".codex");
+  return options.env["CAPTURE_CODEX_HOME"] ?? options.env["CODEX_HOME"] ?? join(options.home, ".codex");
 }
 
 function isTranscript(name: string): boolean {

@@ -39,7 +39,7 @@ const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 const READ_TOOLS = new Set(["Read", "NotebookRead"]);
 
 function root(options: Pick<DiscoverOptions, "home" | "env">): string {
-  const base = options.env["WAKE_CLAUDE_HOME"] ?? options.env["CLAUDE_CONFIG_DIR"] ?? join(options.home, ".claude");
+  const base = options.env["CAPTURE_CLAUDE_HOME"] ?? options.env["CLAUDE_CONFIG_DIR"] ?? join(options.home, ".claude");
   return join(base, "projects");
 }
 

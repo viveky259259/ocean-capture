@@ -2,11 +2,11 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renam
 import { join, resolve } from "node:path";
 
 import type { EventKind } from "./adapters/types.ts";
-import { EXIT_NOTHING_FOUND, EXIT_STORE, WakeError } from "./errors.ts";
+import { EXIT_NOTHING_FOUND, EXIT_STORE, CaptureError } from "./errors.ts";
 import { relativeTo, type CommitFile, type Repo } from "./git.ts";
 
 export const FORMAT = 1;
-export const STORE_FOLDER = ".wake";
+export const STORE_FOLDER = ".capture";
 
 export interface StoredFile {
   path: string;
@@ -134,9 +134,9 @@ export class Store {
     this.dir = dir;
   }
 
-  /** The store for a repository: `--store`, then `WAKE_STORE`, then `.wake` at the top of the checkout. */
+  /** The store for a repository: `--store`, then `CAPTURE_STORE`, then `.capture` at the top of the checkout. */
   static locate(repo: Repo, explicit: string | undefined, env: NodeJS.ProcessEnv): Store {
-    const chosen = explicit ?? env["WAKE_STORE"];
+    const chosen = explicit ?? env["CAPTURE_STORE"];
     return new Store(chosen === undefined || chosen.length === 0 ? join(repo.root, STORE_FOLDER) : resolve(chosen));
   }
 
@@ -147,7 +147,7 @@ export class Store {
   /** Stops with advice when nothing has been captured yet. */
   requireExisting(): void {
     if (!this.exists()) {
-      throw new WakeError(EXIT_STORE, `No stored chats yet (looked in ${this.dir}).`, "Run `wake capture` in this repository first.");
+      throw new CaptureError(EXIT_STORE, `No stored chats yet (looked in ${this.dir}).`, "Run `capture` in this repository first.");
     }
   }
 
@@ -170,7 +170,7 @@ export class Store {
       mkdirSync(join(repo.commonDir, "info"), { recursive: true });
     }
     if (current.split(/\r?\n/).includes(line)) return { created: true, excluded: true };
-    appendFileSync(excludeFile, `${current.length > 0 && !current.endsWith("\n") ? "\n" : ""}# Wake: stored agent chats stay on this machine\n${line}\n`);
+    appendFileSync(excludeFile, `${current.length > 0 && !current.endsWith("\n") ? "\n" : ""}# Capture: stored agent chats stay on this machine\n${line}\n`);
     return { created: true, excluded: true };
   }
 
@@ -254,12 +254,12 @@ export class Store {
       const index = this.readIndex();
       matches = ids.filter((id) => index.sessions[id] !== undefined && this.readSession(id)?.sessionId.toLowerCase().includes(needle) === true);
     }
-    if (matches.length === 0) throw new WakeError(EXIT_NOTHING_FOUND, `No stored chat matches '${wanted}'.`, "Run `wake list` to see the ids of stored chats.");
+    if (matches.length === 0) throw new CaptureError(EXIT_NOTHING_FOUND, `No stored chat matches '${wanted}'.`, "Run `capture list` to see the ids of stored chats.");
     if (matches.length > 1) {
-      throw new WakeError(EXIT_NOTHING_FOUND, `'${wanted}' matches ${matches.length} chats: ${matches.slice(0, 5).join(", ")}${matches.length > 5 ? ", ..." : ""}.`, "Give more of the id.");
+      throw new CaptureError(EXIT_NOTHING_FOUND, `'${wanted}' matches ${matches.length} chats: ${matches.slice(0, 5).join(", ")}${matches.length > 5 ? ", ..." : ""}.`, "Give more of the id.");
     }
     const session = this.readSession(matches[0] ?? "");
-    if (session === null) throw new WakeError(EXIT_STORE, `The stored chat ${matches[0]} cannot be read.`, "Delete that file and run `wake capture` again.");
+    if (session === null) throw new CaptureError(EXIT_STORE, `The stored chat ${matches[0]} cannot be read.`, "Delete that file and run `capture` again.");
     return session;
   }
 }

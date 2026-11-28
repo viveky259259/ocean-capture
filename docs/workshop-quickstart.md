@@ -17,14 +17,14 @@ Node must say `v22.18` or higher. If it is older or missing, install the current
 
 ## 1. Install (30 seconds)
 
-Your host gives you the file `ocean-wake-0.1.0.tgz` (USB stick, shared folder or download link). In the folder where you saved it:
+Your host gives you the file `ocean-capture-0.1.0.tgz` (USB stick, shared folder or download link). In the folder where you saved it:
 
 ```bash
-npm install -g ./ocean-wake-0.1.0.tgz
+npm install -g ./ocean-capture-0.1.0.tgz
 ```
 
 ```bash
-wake --version
+capture --version
 ```
 
 It should print `0.1.0`.
@@ -34,7 +34,7 @@ It should print `0.1.0`.
 Use any git repository of yours, or make a toy one:
 
 ```bash
-mkdir wake-demo && cd wake-demo && git init
+mkdir capture-demo && cd capture-demo && git init
 ```
 
 ```bash
@@ -52,47 +52,47 @@ Start your agent **inside that folder** (`claude` or `codex`) and ask, in your o
 > Add 18% tax to price() in price.js and commit it.
 
 Wait for it to finish. If it did not commit, do it yourself: `git add -A && git commit -m "add tax"`.
-You can leave the agent open; Wake reads chats that are still running.
+You can leave the agent open; Capture reads chats that are still running.
 
 ## 4. Capture and ask (30 seconds)
 
 In a second terminal, in the same folder:
 
 ```bash
-wake capture
+capture
 ```
 
 ```bash
-wake why price.js:2
+capture why price.js:2
 ```
 
 You should see the commit, the chat, and the sentence you typed in step 3. Then try:
 
 ```bash
-wake search tax
+capture search tax
 ```
 
 ```bash
-wake list
+capture list
 ```
 
-Copy the `read:` line that `why` printed (it starts with `wake show`) to read that part of the chat.
+Copy the `read:` line that `why` printed (it starts with `capture show`) to read that part of the chat.
 
 ## 5. Optional: capture on every commit
 
 ```bash
-wake hook install
+capture hook install
 ```
 
-Undo it any time with `wake hook remove`.
+Undo it any time with `capture hook remove`.
 
 ## If something goes wrong
 
 | You see | Do this |
 | --- | --- |
-| `wake: command not found` | Open a new terminal. If it still fails, run `npm prefix -g` and add that folder's `bin` (on Windows, the folder itself) to your PATH |
-| `No chat of this repository was found` | The agent was started in another folder. Start it inside the repository, ask for a change, and run `wake capture` again. The message lists the folders Wake looked in |
-| `No stored chat explains this` | The line was not written by a captured chat, or the commit was made more than an hour after the chat went quiet. Try `wake why price.js` for the whole file |
+| `capture: command not found` | Open a new terminal. If it still fails, run `npm prefix -g` and add that folder's `bin` (on Windows, the folder itself) to your PATH |
+| `No chat of this repository was found` | The agent was started in another folder. Start it inside the repository, ask for a change, and run `capture` again. The message lists the folders Capture looked in |
+| `No stored chat explains this` | The line was not written by a captured chat, or the commit was made more than an hour after the chat went quiet. Try `capture why price.js` for the whole file |
 | `is not inside a git repository` | `cd` into your project, or run `git init` there |
 | `has no line N` | Pick a line that exists in the committed file |
 
@@ -102,7 +102,7 @@ Undo it any time with `wake hook remove`.
 - In step 2, PowerShell has no `printf` and `&&` needs PowerShell 7. Run these instead, one per line:
 
 ```powershell
-mkdir wake-demo; cd wake-demo; git init
+mkdir capture-demo; cd capture-demo; git init
 ```
 
 ```powershell
@@ -113,9 +113,9 @@ Set-Content price.js "export function price(amount) {`n  return amount;`n}"
 git add -A; git commit -m "start"
 ```
 
-- If PowerShell refuses to run `wake` ("running scripts is disabled"), call `wake.cmd` instead of `wake`.
-- Paths can be written with either slash: `wake why src\price.js:2` works.
-- Wake has not been tested on Windows yet. If a step fails, tell the host exactly what was printed.
+- If PowerShell refuses to run `capture` ("running scripts is disabled"), call `capture.cmd` instead.
+- Paths can be written with either slash: `capture why src\price.js:2` works.
+- Capture has not been tested on Windows yet. If a step fails, tell the host exactly what was printed.
 
 ## Linux
 
@@ -123,14 +123,14 @@ git add -A; git commit -m "start"
 - If `npm install -g` fails with `EACCES`, do not use `sudo`. Install into your home folder instead:
 
 ```bash
-npm install -g --prefix ~/.local ./ocean-wake-0.1.0.tgz
+npm install -g --prefix ~/.local ./ocean-capture-0.1.0.tgz
 ```
 
   and make sure `~/.local/bin` is on your PATH.
-- Wake has not been tested on Linux yet.
+- Capture has not been tested on Linux yet.
 
-## What Wake stored, and where
+## What Capture stored, and where
 
-A folder named `.wake` inside your repository. Git ignores it (Wake added one line to `.git/info/exclude`), so it is
+A folder named `.capture` inside your repository. Git ignores it (Capture added one line to `.git/info/exclude`), so it is
 not committed and not pushed. It holds your chats with known secret shapes blanked; that blanking is a net, not a
-guarantee, so treat the folder as private. To remove everything Wake did: `wake hook remove`, then delete `.wake`.
+guarantee, so treat the folder as private. To remove everything Capture did: `capture hook remove`, then delete `.capture`.

@@ -7,7 +7,7 @@ import { parseArgs } from "node:util";
 
 import { ADAPTERS, adapterById } from "./adapters/index.ts";
 import { capture, DEFAULT_GRACE_MINUTES, DEFAULT_SINCE_DAYS, type CaptureReport } from "./capture.ts";
-import { EXIT_NOTHING_FOUND, EXIT_OK, EXIT_USAGE, WakeError } from "./errors.ts";
+import { EXIT_NOTHING_FOUND, EXIT_OK, EXIT_USAGE, CaptureError } from "./errors.ts";
 import { openRepo, relativeTo, type Repo } from "./git.ts";
 import { hookStatus, installHook, removeHook } from "./hook.ts";
 import { LINK_TEXT, search, why, type WhyChat, type WhyResult } from "./query.ts";
@@ -16,12 +16,12 @@ import { Store, type StoredEvent, type StoredSession } from "./store.ts";
 // Reading compressed Codex sessions uses a Node feature that prints an "experimental" warning on some versions.
 process.removeAllListeners("warning");
 
-const USAGE = `Usage: wake <command> [options]
+const USAGE = `Usage: capture [command] [options]
 
 Keeps your coding-agent chats next to the commits and lines they produced.
 
 Commands:
-  capture                  Read this repository's chats into the store (run it any time, also mid-chat)
+  (none), run              Read this repository's chats into the store (any time, also mid-chat)
   why <file>[:<line>]      Which chat and commit last changed a file, or one line of it, and what was asked
   search <words...>        Find past requests by their words
   show <id> [<from>-<to>]  Print a stored chat's requests, or some of its events
@@ -32,7 +32,7 @@ Commands:
 Options:
   --json                   Machine-readable output
   --repo <path>            Repository to work in (default: current folder)
-  --store <path>           Store folder (default: .wake in the repository, or WAKE_STORE)
+  --store <path>           Store folder (default: .capture in the repository, or CAPTURE_STORE)
   --since <days|all>       capture: only transcripts changed in the last N days (default ${DEFAULT_SINCE_DAYS})
   --agent <name>           capture: only this agent (${ADAPTERS.map((adapter) => adapter.id).join(", ")}); repeatable
   --no-thinking            capture: do not store the agent's thinking (remembered)
@@ -45,11 +45,11 @@ Options:
   -v, --version            Show the version
 
 Exit codes: 0 done, 1 nothing found, 2 wrong usage, 3 not a git repository or git failed, 4 store missing or unreadable.
-Nothing is sent anywhere: Wake makes no network calls.
+Nothing is sent anywhere: Capture makes no network calls.
 `;
 
-function usage(message: string, hint = "Run `wake --help` to see the commands."): WakeError {
-  return new WakeError(EXIT_USAGE, message, hint);
+function usage(message: string, hint = "Run `capture --help` to see the commands."): CaptureError {
+  return new CaptureError(EXIT_USAGE, message, hint);
 }
 
 function wholeNumber(flag: string, raw: string | undefined, fallback: number, max: number): number {
@@ -80,7 +80,7 @@ function chatLines(chat: WhyChat, indent: string, showLink: boolean): string[] {
   const lines = [`${indent}chat ${chat.id} (${agentLabel(chat.agent)})${chat.request === null ? "" : `, request ${chat.request.n}`}${showLink ? `, link: ${LINK_TEXT[chat.link]}` : ""}`];
   if (chat.request !== null) {
     lines.push(`${indent}asked: "${oneLine(chat.request.text, 160)}"`);
-    lines.push(`${indent}read:  wake show ${chat.id} ${chat.request.events[0]}-${chat.request.events[1]}`);
+    lines.push(`${indent}read:  capture show ${chat.id} ${chat.request.events[0]}-${chat.request.events[1]}`);
   }
   for (const request of chat.earlier) lines.push(`${indent}earlier, request ${request.n}: "${oneLine(request.text, 140)}"`);
   return lines;
@@ -102,7 +102,7 @@ function formatWhy(result: WhyResult): string {
   }
   if (result.commits.length === 0 && result.uncommitted.length === 0 && !result.uncommittedLine) lines.push("  git has no commit for this file yet.");
   if (!result.explained) {
-    lines.push("", "No stored chat explains this. If an agent wrote it, run `wake capture` and ask again;", "chats older than 30 days need `wake capture --since all`.");
+    lines.push("", "No stored chat explains this. If an agent wrote it, run `capture` and ask again;", "chats older than 30 days need `capture --since all`.");
   }
   return lines.join("\n");
 }
@@ -133,7 +133,7 @@ function formatSession(session: StoredSession): string {
   }
   const loose = session.commits.filter((commit) => commit.request === null);
   for (const commit of loose) lines.push(`  commit ${commit.sha.slice(0, 7)} "${oneLine(commit.subject, 70)}" (${LINK_TEXT[commit.how]})`);
-  lines.push("", `Read events with: wake show ${session.id} 1-${Math.min(session.events.length, 20)}`);
+  lines.push("", `Read events with: capture show ${session.id} 1-${Math.min(session.events.length, 20)}`);
   return lines.filter((line, i) => line.length > 0 || i > 1).join("\n");
 }
 
@@ -147,12 +147,12 @@ function formatCapture(report: CaptureReport): string {
     `${report.stored.length} chats stored or updated, ${report.unchanged} unchanged, ${report.totalChats} in the store. ${report.redactions} secrets blanked.`,
   );
   if (report.totalChats === 0) {
-    lines.push("", "No chat of this repository was found. Wake looked in:");
+    lines.push("", "No chat of this repository was found. Capture looked in:");
     for (const [agent, folders] of Object.entries(report.locations)) lines.push(`  ${agentLabel(agent)}: ${folders.join(", ")} (${report.scanned[agent] ?? 0} transcripts)`);
-    lines.push("Start a chat with a coding agent from inside this folder, ask it to change a file, then run `wake capture` again.");
-    lines.push("Chats older than 30 days need `wake capture --since all`.");
+    lines.push("Start a chat with a coding agent from inside this folder, ask it to change a file, then run `capture` again.");
+    lines.push("Chats older than 30 days need `capture --since all`.");
   } else if (report.stored.length > 0) {
-    lines.push("Next: wake why <file>:<line>");
+    lines.push("Next: capture why <file>:<line>");
   }
   for (const warning of report.warnings.slice(0, 5)) lines.push(`warning: ${warning}`);
   if (report.warnings.length > 5) lines.push(`warning: ...and ${report.warnings.length - 5} more`);
@@ -167,7 +167,7 @@ function parseTarget(repo: Repo, cwd: string, target: string): { file: string; l
   if (line !== null && line < 1) throw usage(`Line numbers start at 1, got ${line}.`);
   const absolute = isAbsolute(rawFile) ? rawFile : resolve(cwd, rawFile);
   const relative = relativeTo(repo.root, absolute);
-  if (relative === null || relative.length === 0) throw usage(`${rawFile} is not a file inside ${repo.root}.`, "Give a path to a file in this repository, for example `wake why src/app.js:10`.");
+  if (relative === null || relative.length === 0) throw usage(`${rawFile} is not a file inside ${repo.root}.`, "Give a path to a file in this repository, for example `capture why src/app.js:10`.");
   return { file: relative, line };
 }
 
@@ -198,7 +198,8 @@ function run(argv: readonly string[]): number {
     throw usage(error instanceof Error ? error.message : String(error));
   }
   const { values, positionals } = parsed;
-  const [command, ...rest] = positionals;
+  // With no command the tool does what it is named for.
+  const [command = "run", ...rest] = positionals;
   if (values.help || command === "help") {
     print(USAGE);
     return EXIT_OK;
@@ -208,17 +209,13 @@ function run(argv: readonly string[]): number {
     print(manifest.version);
     return EXIT_OK;
   }
-  if (command === undefined) {
-    print(USAGE);
-    return EXIT_USAGE;
-  }
-
   const cwd = values.repo === undefined ? process.cwd() : resolve(values.repo);
   if (!existsSync(cwd)) throw usage(`The folder ${cwd} does not exist.`, "Check the path given to --repo.");
   const json = (value: unknown): void => print(JSON.stringify(value, null, 2));
   const limit = wholeNumber("--limit", values.limit, 10, 1000);
 
   switch (command) {
+    case "run":
     case "capture": {
       const repo = openRepo(cwd);
       const store = Store.locate(repo, values.store, process.env);
@@ -236,12 +233,12 @@ function run(argv: readonly string[]): number {
       });
       if (values.json) json(report);
       else if (!values.quiet) print(formatCapture(report));
-      else for (const warning of report.warnings) process.stderr.write(`wake: ${warning}\n`);
+      else for (const warning of report.warnings) process.stderr.write(`capture: ${warning}\n`);
       return EXIT_OK;
     }
     case "why": {
       const [target, ...extra] = rest;
-      if (target === undefined || extra.length > 0) throw usage("why needs one file, with an optional line.", "Example: wake why src/app.js:10");
+      if (target === undefined || extra.length > 0) throw usage("why needs one file, with an optional line.", "Example: capture why src/app.js:10");
       const repo = openRepo(cwd);
       const store = Store.locate(repo, values.store, process.env);
       store.requireExisting();
@@ -256,13 +253,13 @@ function run(argv: readonly string[]): number {
       return result.explained ? EXIT_OK : EXIT_NOTHING_FOUND;
     }
     case "search": {
-      if (rest.length === 0) throw usage("search needs at least one word.", "Example: wake search login redirect");
+      if (rest.length === 0) throw usage("search needs at least one word.", "Example: capture search login redirect");
       const repo = openRepo(cwd);
       const store = Store.locate(repo, values.store, process.env);
       store.requireExisting();
       const hits = search(store, rest.join(" "), limit);
       if (values.json) json({ query: rest.join(" "), hits });
-      else if (hits.length === 0) print(`No stored request mentions '${rest.join(" ")}'. Try fewer or different words, or run \`wake capture\` first.`);
+      else if (hits.length === 0) print(`No stored request mentions '${rest.join(" ")}'. Try fewer or different words, or run \`capture\` first.`);
       else {
         print(
           hits
@@ -271,7 +268,7 @@ function run(argv: readonly string[]): number {
                 `${i + 1}. ${hit.id} request ${hit.request.n}  ${day(hit.request.at)}${hit.commits.length > 0 ? `  commits ${hit.commits.map((sha) => sha.slice(0, 7)).join(", ")}` : ""}`,
                 `   asked: "${oneLine(hit.request.text, 140)}"`,
                 hit.snippet.length > 0 ? `   match: ${oneLine(hit.snippet, 200)}` : "",
-                `   read:  wake show ${hit.id} ${hit.request.events[0]}-${hit.request.events[1]}`,
+                `   read:  capture show ${hit.id} ${hit.request.events[0]}-${hit.request.events[1]}`,
               ]
                 .filter((line) => line.length > 0)
                 .join("\n"),
@@ -283,7 +280,7 @@ function run(argv: readonly string[]): number {
     }
     case "show": {
       const [id, range, ...extra] = rest;
-      if (id === undefined || extra.length > 0) throw usage("show needs a chat id, and optionally a range of events.", "Example: wake show claude-5e6f7a8b9c 1-20. `wake list` prints the ids.");
+      if (id === undefined || extra.length > 0) throw usage("show needs a chat id, and optionally a range of events.", "Example: capture show claude-5e6f7a8b9c 1-20. `capture list` prints the ids.");
       const repo = openRepo(cwd);
       const store = Store.locate(repo, values.store, process.env);
       store.requireExisting();
@@ -299,7 +296,7 @@ function run(argv: readonly string[]): number {
       const to = match[2] === undefined ? from : Number(match[2]);
       const events = session.events.filter((event) => event.n >= from && event.n <= to);
       if (events.length === 0) {
-        throw new WakeError(EXIT_NOTHING_FOUND, `${session.id} has no events ${range}.`, `It has events 1 to ${session.events.length}.`);
+        throw new CaptureError(EXIT_NOTHING_FOUND, `${session.id} has no events ${range}.`, `It has events 1 to ${session.events.length}.`);
       }
       if (values.json) json({ id: session.id, agent: session.agent, title: session.title, events });
       else print(events.map((event) => formatEvent(event, values.full)).join("\n\n"));
@@ -313,7 +310,7 @@ function run(argv: readonly string[]): number {
         .sort((a, b) => (b.endedAt ?? "").localeCompare(a.endedAt ?? ""))
         .slice(0, values.limit === undefined ? 50 : limit);
       if (values.json) json({ sessions });
-      else if (sessions.length === 0) print("The store is empty. Run `wake capture`.");
+      else if (sessions.length === 0) print("The store is empty. Run `capture`.");
       else {
         print(sessions.map((s) => `${s.id.padEnd(18)} ${day(s.endedAt)}  ${String(s.requests).padStart(3)} requests ${String(s.commits).padStart(3)} commits  ${oneLine(s.title ?? "", 70)}`).join("\n"));
       }
@@ -322,7 +319,7 @@ function run(argv: readonly string[]): number {
     case "hook": {
       const [action, ...extra] = rest;
       const repo = openRepo(cwd);
-      if (extra.length > 0 || (action !== "install" && action !== "remove" && action !== "status")) throw usage("hook needs install, remove or status.", "Example: wake hook install");
+      if (extra.length > 0 || (action !== "install" && action !== "remove" && action !== "status")) throw usage("hook needs install, remove or status.", "Example: capture hook install");
       const status =
         action === "install"
           ? installHook(repo, process.execPath, realpathSync(fileURLToPath(import.meta.url)), values.store === undefined ? undefined : resolve(values.store))
@@ -330,9 +327,9 @@ function run(argv: readonly string[]): number {
             ? removeHook(repo)
             : hookStatus(repo);
       if (values.json) json(status);
-      else if (action === "install") print(`Installed: git will run \`wake capture\` after every commit (${status.path}).\nUndo with: wake hook remove`);
-      else if (action === "remove") print("removed" in status && status.removed ? `Removed Wake's hook from ${status.path}.` : "Wake's hook was not installed; nothing to remove.");
-      else print(status.installed ? `Installed in ${status.path}.` : "Not installed. `wake hook install` captures after every commit.");
+      else if (action === "install") print(`Installed: git will run \`capture\` after every commit (${status.path}).\nUndo with: capture hook remove`);
+      else if (action === "remove") print("removed" in status && status.removed ? `Removed Capture's hook from ${status.path}.` : "Capture's hook was not installed; nothing to remove.");
+      else print(status.installed ? `Installed in ${status.path}.` : "Not installed. `capture hook install` captures after every commit.");
       return EXIT_OK;
     }
     case "status": {
@@ -355,7 +352,7 @@ function run(argv: readonly string[]): number {
         print(
           [
             `Repository: ${status.repository}`,
-            `Store:      ${status.store}${status.storeExists ? `  (${status.chats} chats, ${status.linkedCommits} linked commits)` : "  (not created yet: run `wake capture`)"}`,
+            `Store:      ${status.store}${status.storeExists ? `  (${status.chats} chats, ${status.linkedCommits} linked commits)` : "  (not created yet: run `capture`)"}`,
             status.config === null ? "" : `Keeps:      thinking ${status.config.thinking ? "yes" : "no"}, tool output ${status.config.toolOutput ? "yes" : "no"}`,
             `Hook:       ${status.hook.installed ? "installed" : "not installed"}`,
             ...status.agents.map((agent) => `${`${agent.label}:`.padEnd(12)}${agent.locations.map((location) => `${location.folder} ${location.exists ? "(found)" : "(not found)"}`).join(", ")}`),
@@ -375,12 +372,12 @@ function main(): void {
   try {
     process.exitCode = run(process.argv.slice(2));
   } catch (error: unknown) {
-    if (error instanceof WakeError) {
-      process.stderr.write(`wake: ${error.message}\n${error.hint}\n`);
+    if (error instanceof CaptureError) {
+      process.stderr.write(`capture: ${error.message}\n${error.hint}\n`);
       process.exitCode = error.exitCode;
       return;
     }
-    process.stderr.write(`wake: unexpected error: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\nThis is a bug in Wake. Please report it with the command you ran.\n`);
+    process.stderr.write(`capture: unexpected error: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\nThis is a bug in Capture. Please report it with the command you ran.\n`);
     process.exitCode = 70;
   }
 }

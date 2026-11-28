@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, resolve } from "node:path";
 
-import { WakeError, EXIT_GIT } from "./errors.ts";
+import { CaptureError, EXIT_GIT } from "./errors.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
 const GIT_MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
@@ -19,7 +19,7 @@ export function tryGit(cwd: string, args: readonly string[]): string | null {
     });
   } catch (error: unknown) {
     if (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "ENOENT") {
-      throw new WakeError(EXIT_GIT, "git was not found on your PATH.", "Install git (https://git-scm.com/downloads), open a new terminal, and try again.");
+      throw new CaptureError(EXIT_GIT, "git was not found on your PATH.", "Install git (https://git-scm.com/downloads), open a new terminal, and try again.");
     }
     return null;
   }
@@ -27,7 +27,7 @@ export function tryGit(cwd: string, args: readonly string[]): string | null {
 
 export function git(cwd: string, args: readonly string[]): string {
   const output = tryGit(cwd, args);
-  if (output === null) throw new WakeError(EXIT_GIT, `git ${args.slice(0, 3).join(" ")} failed in ${cwd}.`, "Run the same git command yourself to see why.");
+  if (output === null) throw new CaptureError(EXIT_GIT, `git ${args.slice(0, 3).join(" ")} failed in ${cwd}.`, "Run the same git command yourself to see why.");
   return output;
 }
 
@@ -80,7 +80,7 @@ export interface Repo {
 export function openRepo(path: string): Repo {
   const top = tryGit(path, ["rev-parse", "--show-toplevel"])?.trim();
   if (top === undefined || top.length === 0) {
-    throw new WakeError(EXIT_GIT, `${path} is not inside a git repository.`, "cd into your project folder, or run `git init` there first, then try again.");
+    throw new CaptureError(EXIT_GIT, `${path} is not inside a git repository.`, "cd into your project folder, or run `git init` there first, then try again.");
   }
   const root = resolve(top);
   const common = git(root, ["rev-parse", "--git-common-dir"]).trim();
@@ -199,13 +199,13 @@ export interface BlameResult {
   path: string;
 }
 
-/** The commit that last changed one line. Throws a WakeError a person can act on when the line cannot be blamed. */
+/** The commit that last changed one line. Throws a CaptureError a person can act on when the line cannot be blamed. */
 export function blameLine(root: string, path: string, line: number): BlameResult {
   const output = tryGit(root, ["blame", "-L", `${line},${line}`, "--porcelain", "--", path]);
   if (output === null) {
     const total = tryGit(root, ["show", `HEAD:${path}`])?.split("\n").length;
-    if (total === undefined) throw new WakeError(1, `${path} has no committed version yet.`, "Commit the file first (`git add` then `git commit`), or ask about the whole file: `wake why " + path + "`.");
-    throw new WakeError(2, `${path} has no line ${line}.`, `The committed file has about ${Math.max(total - 1, 1)} lines. Pick a line in that range.`);
+    if (total === undefined) throw new CaptureError(1, `${path} has no committed version yet.`, "Commit the file first (`git add` then `git commit`), or ask about the whole file: `capture why " + path + "`.");
+    throw new CaptureError(2, `${path} has no line ${line}.`, `The committed file has about ${Math.max(total - 1, 1)} lines. Pick a line in that range.`);
   }
   const lines = output.split("\n");
   const sha = lines[0]?.split(" ")[0] ?? "";

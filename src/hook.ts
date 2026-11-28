@@ -1,11 +1,11 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 
-import { EXIT_USAGE, WakeError } from "./errors.ts";
+import { EXIT_USAGE, CaptureError } from "./errors.ts";
 import { git, relativeTo, type Repo } from "./git.ts";
 
-const BEGIN = "# >>> wake (managed block, remove with `wake hook remove`) >>>";
-const END = "# <<< wake <<<";
+const BEGIN = "# >>> capture (managed block, remove with `capture hook remove`) >>>";
+const END = "# <<< capture <<<";
 const HOOK = "post-commit";
 
 function hookPath(repo: Repo): string {
@@ -35,21 +35,21 @@ export function hookStatus(repo: Repo): HookStatus {
 }
 
 /**
- * Adds a post-commit hook that runs `wake capture` after each commit. An existing hook is kept: Wake only adds
- * its own marked block, and a failing or missing Wake never fails the commit.
+ * Adds a post-commit hook that runs `capture` after each commit. An existing hook is kept: Capture only adds
+ * its own marked block, and a failing or missing Capture never fails the commit.
  */
 export function installHook(repo: Repo, nodePath: string, cliPath: string, storeDir: string | undefined): HookStatus {
   const path = hookPath(repo);
   const tracked = relativeTo(repo.root, path);
   if (tracked !== null && !tracked.startsWith(".git/")) {
-    throw new WakeError(
+    throw new CaptureError(
       EXIT_USAGE,
       `This repository keeps its git hooks in a folder that is part of the project (${tracked}).`,
-      `Wake will not edit a file your team commits. Add this line to that hook yourself, or run \`wake capture\` by hand:\n  ${shellQuote(nodePath)} ${shellQuote(cliPath)} capture --quiet || true`,
+      `Capture will not edit a file your team commits. Add this line to that hook yourself, or run \`capture\` by hand:\n  ${shellQuote(nodePath)} ${shellQuote(cliPath)} run --quiet || true`,
     );
   }
   const store = storeDir === undefined ? "" : ` --store ${shellQuote(storeDir)}`;
-  const block = `${BEGIN}\n${shellQuote(nodePath)} ${shellQuote(cliPath)} capture --quiet${store} >/dev/null 2>&1 || true\n${END}\n`;
+  const block = `${BEGIN}\n${shellQuote(nodePath)} ${shellQuote(cliPath)} run --quiet${store} >/dev/null 2>&1 || true\n${END}\n`;
   let content = existsSync(path) ? withoutBlock(readFileSync(path, "utf8")) : "#!/bin/sh\n";
   if (content.length > 0 && !content.endsWith("\n")) content += "\n";
   mkdirSync(join(path, ".."), { recursive: true });
@@ -58,7 +58,7 @@ export function installHook(repo: Repo, nodePath: string, cliPath: string, store
   return { path, installed: true };
 }
 
-/** Removes Wake's block. A hook file that held nothing else is deleted; anything else in it is left as it was. */
+/** Removes Capture's block. A hook file that held nothing else is deleted; anything else in it is left as it was. */
 export function removeHook(repo: Repo): HookStatus & { removed: boolean } {
   const path = hookPath(repo);
   if (!existsSync(path)) return { path, installed: false, removed: false };

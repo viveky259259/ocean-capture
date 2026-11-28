@@ -9,17 +9,17 @@ import { fileURLToPath } from "node:url";
  * Tests drive real git. Isolate them from the developer's own git config (signing, hooks, default branch)
  * so results depend only on what each test sets up.
  */
-const isolatedGlobalConfig = join(realpathSync(mkdtempSync(join(tmpdir(), "wake-gitconfig-"))), "gitconfig");
+const isolatedGlobalConfig = join(realpathSync(mkdtempSync(join(tmpdir(), "capture-gitconfig-"))), "gitconfig");
 writeFileSync(isolatedGlobalConfig, "");
 Object.assign(process.env, {
   GIT_CONFIG_GLOBAL: isolatedGlobalConfig,
   GIT_CONFIG_NOSYSTEM: "1",
-  GIT_AUTHOR_NAME: "Wake Test",
-  GIT_AUTHOR_EMAIL: "wake@example.test",
-  GIT_COMMITTER_NAME: "Wake Test",
-  GIT_COMMITTER_EMAIL: "wake@example.test",
+  GIT_AUTHOR_NAME: "Capture Test",
+  GIT_AUTHOR_EMAIL: "run@example.test",
+  GIT_COMMITTER_NAME: "Capture Test",
+  GIT_COMMITTER_EMAIL: "run@example.test",
 });
-delete process.env["WAKE_STORE"];
+delete process.env["CAPTURE_STORE"];
 
 const CLI = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
 
@@ -59,13 +59,13 @@ export interface TestRepo {
   readonly claudeHome: string;
   readonly codexHome: string;
   /** Runs the CLI inside the repository (or `cwd`) and returns what it printed and its exit code. */
-  wake(args: string[], cwd?: string): { stdout: string; stderr: string; status: number };
+  run(args: string[], cwd?: string): { stdout: string; stderr: string; status: number };
   /** Runs the CLI with --json and parses the output. */
   json<T>(args: string[]): T;
 }
 
 export function createTestRepo(t: TestContext): TestRepo {
-  const base = realpathSync(mkdtempSync(join(tmpdir(), "wake-test-")));
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "capture-test-")));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const root = join(base, "project");
   const home = join(base, "home");
@@ -78,11 +78,11 @@ export function createTestRepo(t: TestContext): TestRepo {
   writeRepoFile(root, "README.md", "# project\n");
   commitAll(root, "base", -3600);
 
-  const wake = (args: string[], cwd = root): { stdout: string; stderr: string; status: number } => {
+  const run = (args: string[], cwd = root): { stdout: string; stderr: string; status: number } => {
     const result = spawnSync(process.execPath, [CLI, ...args], {
       cwd,
       encoding: "utf8",
-      env: { ...process.env, HOME: home, USERPROFILE: home, WAKE_CLAUDE_HOME: claudeHome, WAKE_CODEX_HOME: codexHome },
+      env: { ...process.env, HOME: home, USERPROFILE: home, CAPTURE_CLAUDE_HOME: claudeHome, CAPTURE_CODEX_HOME: codexHome },
     });
     return { stdout: result.stdout, stderr: result.stderr, status: result.status ?? -1 };
   };
@@ -91,13 +91,13 @@ export function createTestRepo(t: TestContext): TestRepo {
     home,
     claudeHome,
     codexHome,
-    wake,
+    run,
     json<T>(args: string[]): T {
-      const result = wake([...args, "--json"]);
+      const result = run([...args, "--json"]);
       try {
         return JSON.parse(result.stdout) as T;
       } catch {
-        throw new Error(`wake ${args.join(" ")} did not print JSON (exit ${result.status}): ${result.stdout}\n${result.stderr}`);
+        throw new Error(`capture ${args.join(" ")} did not print JSON (exit ${result.status}): ${result.stdout}\n${result.stderr}`);
       }
     },
   };
