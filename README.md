@@ -13,8 +13,8 @@ src/money.ts:2
 ```
 
 It needs git and Node, nothing else: no account, no server, no API key, no model, and no network
-call anywhere. "Wake" is a proposed name (the trail a ship leaves on the water); the repository
-folder is still `session-capture`. The name is the owner's decision.
+call anywhere. The name is Wake (the trail a ship leaves on the water), approved by the owner on
+28 Nov 2026; the repository folder is still `session-capture`.
 
 ## Design (v0.1)
 
