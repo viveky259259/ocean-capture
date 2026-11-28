@@ -1,6 +1,6 @@
 # Workshop quickstart: from nothing to your first `why`
 
-Target: under 5 minutes. You need a laptop with a coding agent you already use (Claude Code or Codex CLI).
+Target: under 5 minutes. (The steps were checked piece by piece on macOS; the whole run has not yet been timed with a real attendee.) You need a laptop with a coding agent you already use (Claude Code or Codex CLI).
 Nothing you do here leaves your laptop, and there is no account to create.
 
 ## 0. Check the two things you need (30 seconds)
@@ -90,7 +90,7 @@ Undo it any time with `wake hook remove`.
 
 | You see | Do this |
 | --- | --- |
-| `wake: command not found` | Open a new terminal. If it still fails, run `npm bin -g` or `npm prefix -g` and add that folder's `bin` to your PATH, or use `npx ocean-wake` from the folder with the `.tgz` |
+| `wake: command not found` | Open a new terminal. If it still fails, run `npm prefix -g` and add that folder's `bin` (on Windows, the folder itself) to your PATH |
 | `No chat of this repository was found` | The agent was started in another folder. Start it inside the repository, ask for a change, and run `wake capture` again. The message lists the folders Wake looked in |
 | `No stored chat explains this` | The line was not written by a captured chat, or the commit was made more than an hour after the chat went quiet. Try `wake why price.js` for the whole file |
 | `is not inside a git repository` | `cd` into your project, or run `git init` there |
