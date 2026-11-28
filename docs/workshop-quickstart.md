@@ -17,11 +17,11 @@ Node must say `v22.18` or higher. If it is older or missing, install the current
 
 ## 1. Install (30 seconds)
 
-Your host gives you the file `ocean-capture-0.1.0.tgz` (USB stick, shared folder or download link). In the folder where you saved it:
-
 ```bash
-npm install -g ./ocean-capture-0.1.0.tgz
+npm install -g ocean-capture
 ```
+
+No network in the room? Your host can hand you the file `ocean-capture-0.1.0.tgz` (from the GitHub release); in the folder where you saved it, run `npm install -g ./ocean-capture-0.1.0.tgz` instead.
 
 ```bash
 capture --version
@@ -123,7 +123,7 @@ git add -A; git commit -m "start"
 - If `npm install -g` fails with `EACCES`, do not use `sudo`. Install into your home folder instead:
 
 ```bash
-npm install -g --prefix ~/.local ./ocean-capture-0.1.0.tgz
+npm install -g --prefix ~/.local ocean-capture
 ```
 
   and make sure `~/.local/bin` is on your PATH.

@@ -35,7 +35,6 @@ Each line is a known gap, not a plan. "Measured" means it was seen in a run; "in
 
 ## Install and platforms
 
-- **Not published.** The one-command install needs the tarball hosted somewhere, or the package published. (owner decision)
 - **Windows and Linux are untested.** (not measured)
 - **The git hook stores the full path of the Node binary and of Capture.** Upgrading Node through a version manager that changes that path (Homebrew's versioned folder, nvm) breaks the hook silently: the commit still succeeds, capture stops. `capture hook install` again repairs it. (measured path, inferred failure)
 - **A repository that keeps hooks in a committed folder (husky, lefthook with `core.hooksPath`) is refused** by `capture hook install`, with the line to add by hand. (inferred)

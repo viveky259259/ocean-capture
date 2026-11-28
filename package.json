@@ -2,8 +2,24 @@
   "name": "ocean-capture",
   "version": "0.1.0",
   "description": "Keeps your coding-agent chats next to the commits and lines they produced, so you can ask which chat changed a line, and why.",
-  "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/viveky259259/ocean-capture.git"
+  },
+  "homepage": "https://github.com/viveky259259/ocean-capture#readme",
+  "bugs": {
+    "url": "https://github.com/viveky259259/ocean-capture/issues"
+  },
+  "keywords": [
+    "git",
+    "coding-agents",
+    "claude-code",
+    "codex",
+    "transcripts",
+    "blame",
+    "cli"
+  ],
   "type": "module",
   "bin": {
     "capture": "dist/cli.js"

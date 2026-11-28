@@ -102,11 +102,17 @@ A file a chat edited that no commit carries yet is still reported by `why`, as a
 Requires Node 22.18 or later and git.
 
 ```bash
-npm install -g ./ocean-capture-0.1.0.tgz
+npm install -g ocean-capture
 ```
 
-The tarball is built with `npm pack` in this repository (it contains only compiled JavaScript and
-has no dependencies). Until it is hosted somewhere, building from source also works:
+The package contains only compiled JavaScript and has no dependencies. Without access to the npm
+registry, the same tarball is attached to each GitHub release:
+
+```bash
+npm install -g https://github.com/viveky259259/ocean-capture/releases/download/v0.1.0/ocean-capture-0.1.0.tgz
+```
+
+Building from source also works:
 
 ```bash
 npm install && npm run build && npm link
