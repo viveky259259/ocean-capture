@@ -1,0 +1,29 @@
+{
+  "name": "ocean-wake",
+  "version": "0.1.0",
+  "description": "Keeps your coding-agent chats next to the commits and lines they produced, so you can ask which chat changed a line, and why.",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "bin": {
+    "wake": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test --test-concurrency=4 \"test/**/*.test.ts\"",
+    "check": "npm run typecheck && npm test && npm run build",
+    "prepack": "npm run build",
+    "wake": "node src/cli.ts"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "typescript": "7.0.2"
+  }
+}

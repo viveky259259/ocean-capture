@@ -1,0 +1,104 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import type { TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+
+/**
+ * Tests drive real git. Isolate them from the developer's own git config (signing, hooks, default branch)
+ * so results depend only on what each test sets up.
+ */
+const isolatedGlobalConfig = join(realpathSync(mkdtempSync(join(tmpdir(), "wake-gitconfig-"))), "gitconfig");
+writeFileSync(isolatedGlobalConfig, "");
+Object.assign(process.env, {
+  GIT_CONFIG_GLOBAL: isolatedGlobalConfig,
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_AUTHOR_NAME: "Wake Test",
+  GIT_AUTHOR_EMAIL: "wake@example.test",
+  GIT_COMMITTER_NAME: "Wake Test",
+  GIT_COMMITTER_EMAIL: "wake@example.test",
+});
+delete process.env["WAKE_STORE"];
+
+const CLI = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
+
+/** Fixture chats happen "twenty minutes ago", so their commit window is still open when a test captures them. */
+export const T0 = Math.floor(Date.now() / 1000) * 1000 - 20 * 60_000;
+
+/** A time `seconds` after the fixture start, as ISO 8601. */
+export function at(seconds: number): string {
+  return new Date(T0 + seconds * 1000).toISOString();
+}
+
+export function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+}
+
+export function writeRepoFile(root: string, relativePath: string, content: string): void {
+  const absolute = join(root, relativePath);
+  mkdirSync(dirname(absolute), { recursive: true });
+  writeFileSync(absolute, content);
+}
+
+/** Commits everything at fixture second `seconds` and returns the full commit id. */
+export function commitAll(cwd: string, message: string, seconds: number): string {
+  git(cwd, "add", "-A");
+  const date = at(seconds);
+  execFileSync("git", ["commit", "-q", "-m", message], { cwd, env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }, stdio: ["ignore", "pipe", "pipe"] });
+  return git(cwd, "rev-parse", "HEAD").trim();
+}
+
+export const MONEY_JS = ["export function refund(amount) {", "  return Math.floor(amount);", "}", "", "export function charge(amount) {", "  return amount;", "}", ""].join("\n");
+
+export interface TestRepo {
+  /** The repository: no remote, one commit on `main` made before any fixture chat. */
+  readonly root: string;
+  /** A fake home folder holding the fixture transcripts. */
+  readonly home: string;
+  readonly claudeHome: string;
+  readonly codexHome: string;
+  /** Runs the CLI inside the repository (or `cwd`) and returns what it printed and its exit code. */
+  wake(args: string[], cwd?: string): { stdout: string; stderr: string; status: number };
+  /** Runs the CLI with --json and parses the output. */
+  json<T>(args: string[]): T;
+}
+
+export function createTestRepo(t: TestContext): TestRepo {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "wake-test-")));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const root = join(base, "project");
+  const home = join(base, "home");
+  const claudeHome = join(home, ".claude");
+  const codexHome = join(home, ".codex");
+  mkdirSync(root);
+  mkdirSync(home);
+  git(root, "init", "-q", "-b", "main");
+  writeRepoFile(root, "src/money.js", MONEY_JS);
+  writeRepoFile(root, "README.md", "# project\n");
+  commitAll(root, "base", -3600);
+
+  const wake = (args: string[], cwd = root): { stdout: string; stderr: string; status: number } => {
+    const result = spawnSync(process.execPath, [CLI, ...args], {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, HOME: home, USERPROFILE: home, WAKE_CLAUDE_HOME: claudeHome, WAKE_CODEX_HOME: codexHome },
+    });
+    return { stdout: result.stdout, stderr: result.stderr, status: result.status ?? -1 };
+  };
+  return {
+    root,
+    home,
+    claudeHome,
+    codexHome,
+    wake,
+    json<T>(args: string[]): T {
+      const result = wake([...args, "--json"]);
+      try {
+        return JSON.parse(result.stdout) as T;
+      } catch {
+        throw new Error(`wake ${args.join(" ")} did not print JSON (exit ${result.status}): ${result.stdout}\n${result.stderr}`);
+      }
+    },
+  };
+}

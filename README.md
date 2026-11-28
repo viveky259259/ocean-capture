@@ -1,0 +1,171 @@
+# Wake
+
+Keeps your coding-agent chats next to the commits and lines they produced, so you can later ask
+**which chat changed this line, and why**.
+
+```
+$ wake why src/money.ts:2
+src/money.ts:2
+  commit 3f9c2ab  2026-11-28  Pat  "round refunds to the nearest paise"
+    chat claude-5e6f7a8b9c (Claude Code), request 2, link: the chat ran this commit
+    asked: "refunds should round to the nearest paise, not truncate"
+    read:  wake show claude-5e6f7a8b9c 6-11
+```
+
+It needs git and Node, nothing else: no account, no server, no API key, no model, and no network
+call anywhere. "Wake" is a proposed name (the trail a ship leaves on the water); the repository
+folder is still `session-capture`. The name is the owner's decision.
+
+## Design (v0.1)
+
+Wake is a new Ocean tool. It is not part of Ambient and does not depend on it or on Entire. It
+borrows ideas from both.
+
+### Taken from Ambient's agent history (MIT, same owner)
+
+- `why FILE[:LINE]`: git decides which commit last changed the line (`git blame`, `git log --follow`),
+  and the stored chat explains that commit. Git is the record of what happened; the chat is the explanation.
+- A plain folder as the store, one file per chat, in one shape for every agent.
+- Redaction before anything is written, with the user's home folder written as `~`. The pattern list
+  in `src/redact.ts` is adapted from Ambient's `Redactor.swift`.
+- Trimming: long tool output keeps its start and its end; the middle is counted and dropped.
+- Evidence levels for tying a commit to a chat (below), instead of trusting timestamps alone.
+
+### Taken from Entire (third party, MIT; ideas only, no code or text)
+
+- Capture is tied to git: a git hook stores the chat when a commit is made, so a chat that is still
+  running is captured, not only a finished one.
+- One adapter per agent behind a small interface, so more agents can be added.
+- Existing hooks are kept, and the tool can remove what it installed.
+- Search runs over the raw chat text. A measurement on this team's own chats (26 Nov 2026) found the
+  right chat at rank 1 for 11 of 25 questions from raw transcripts against 3 of 25 from distilled
+  notes, so v0.1 stores and searches the chat itself and writes no summaries.
+
+### Left out, and why
+
+| Left out | Why |
+| --- | --- |
+| Accounts, login, a hosted search service, a team store (Ambient's S3 store, Entire's checkpoint remote) | A workshop attendee must get an answer in minutes with nothing to sign up for, and nothing should leave the laptop by default |
+| A model: answer writing, summary cards, semantic search | No API key and no cost; raw-text search measured better than local distillation |
+| Agent-side hooks (both references install hooks into the agent) | Reading the transcripts the agents already write needs no change to the agent and works for chats that happened before install |
+| Checkpoints as git refs or a branch, rewind and resume | Wake explains code; it does not restore it. Git already does that |
+| Needing an `origin` remote (Ambient names a repository by it) | A student's fresh `git init` has none. Wake keys everything to the local repository |
+| macOS-only pieces (launch agents, Keychain, notifications) | Attendees bring Windows and Linux laptops |
+| An HTML page per chat, pull-request comments | Not needed for the first answer |
+
+### Storage format
+
+Everything is under `.wake/` at the top of the repository (or the folder given with `--store`).
+The first capture adds `/.wake/` to `.git/info/exclude`, so git ignores it without touching
+`.gitignore`.
+
+| File | What it holds |
+| --- | --- |
+| `sessions/<id>.json` | One chat: `events` (numbered; kind `user`, `assistant`, `thinking`, `tool`, `result` or `system`; text; the files a tool edited or read, relative to the repository), `requests` (each thing the person asked, and the events that followed it), `commits` (each linked commit with how it was linked, the request it belongs to, and the files and line ranges it changed), `evidence` (commit ids the chat's own `git commit` output printed) |
+| `index.json` | Commit id to chats, file to chats that edited it, and a one-line summary of every chat. Rebuilt from the session files; safe to delete |
+| `cache.json` | Which transcript files were already read. Safe to delete |
+| `config.json` | Whether thinking and tool output are kept |
+
+A chat's id is the agent's short name plus the last ten characters of the agent's own session id,
+for example `claude-5e6f7a8b9c`. Every file is JSON with a `format` number.
+
+**How a commit is tied to a chat.** Three levels, strongest first; `why` shows the level and hides a
+weaker link when a stronger one exists for the same commit:
+
+1. `commit-output`: the chat ran `git commit` and its output printed this commit's id.
+2. `files`: the commit was made between the chat's start and 60 minutes after its last event
+   (`--grace`), and it changes a file the chat edited with its edit tool before that commit.
+3. `time`: the commit was made while the chat was running, and nothing else ties them. Weak: with
+   two agents in one repository this can name the wrong chat.
+
+A file a chat edited that no commit carries yet is still reported by `why`, as an uncommitted edit.
+
+### Privacy model
+
+- **Local by default.** The store is inside the repository, ignored by git, and Wake never opens a
+  network connection. Nothing leaves the laptop unless you copy the folder or remove the ignore line yourself.
+- **Read-only on the agents.** Wake only reads the transcripts the agents already keep in your home
+  folder. It never edits them and changes no agent setting.
+- **Redaction before writing.** Every string passes through the redactor at the one place that
+  writes a chat to disk. It blanks API keys and tokens in their known shapes, private keys,
+  authorization headers, JSON web tokens, passwords in URLs and after `curl -u`, `NAME_TOKEN=value`
+  style assignments, credential-named JSON and config fields, and the whole content of any `.env`
+  file a tool read or wrote. Your home folder is written as `~`.
+- **Pattern redaction is a net, not a guarantee.** A secret in a shape Wake does not know is stored
+  as it was. Treat `.wake/` like the transcripts it came from: private. Do not commit or share it
+  without reading it.
+- **Store less if you want.** `wake capture --no-thinking --no-tool-output` drops the agent's
+  thinking and every tool's output before writing. The choice is remembered for later captures.
+
+## Install
+
+Requires Node 22.18 or later and git.
+
+```bash
+npm install -g ./ocean-wake-0.1.0.tgz
+```
+
+The tarball is built with `npm pack` in this repository (it contains only compiled JavaScript and
+has no dependencies). Until it is hosted somewhere, building from source also works:
+
+```bash
+npm install && npm run build && npm link
+```
+
+## Use
+
+```bash
+cd your-repo
+wake capture                 # read this repository's chats into .wake/ (run it any time, also mid-chat)
+wake why src/money.ts:2      # the chat and commit behind one line
+wake why src/money.ts        # ...or behind a whole file
+wake search rounding refund  # find past requests by their words
+wake show claude-5e6f7a8b9c 6-11   # read events 6 to 11 of a stored chat
+wake list                    # every stored chat
+wake hook install            # capture after every commit; `wake hook remove` undoes it
+wake status                  # where the store is, what is in it, where it looks for chats
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--json` | Machine-readable output (`why`, `search`, `show`, `list`, `capture`, `status`) |
+| `--repo <path>` | Repository to work in (default: current folder) |
+| `--store <path>` | Store folder (default: `.wake` in the repository; also `WAKE_STORE`) |
+| `--since <days\|all>` | `capture`: only transcripts changed in the last N days (default 30) |
+| `--agent <name>` | `capture`: only this agent (`claude-code`, `codex`); repeatable |
+| `--no-thinking`, `--no-tool-output` | `capture`: drop agent thinking / tool output before writing (remembered) |
+| `--grace <minutes>` | `capture`: how long after a chat's last event a commit can still be its (default 60) |
+| `--limit <n>` | `search`, `why`, `list`: how many results (default 10) |
+| `--full` | `show`: do not shorten long events |
+
+Exit codes: `0` done, `1` nothing found (no chat explains the line, no search hit), `2` wrong usage,
+`3` not a git repository or git failed, `4` the store is missing or unreadable. Every error says what to do next.
+
+Where Wake looks for chats: Claude Code in `~/.claude/projects` (or `CLAUDE_CONFIG_DIR`), Codex CLI in
+`~/.codex/sessions` and `~/.codex/archived_sessions` (or `CODEX_HOME`). `WAKE_CLAUDE_HOME` and
+`WAKE_CODEX_HOME` override both.
+
+## Adding an agent
+
+An adapter is one file in `src/adapters/` that implements `AgentAdapter` from `src/adapters/types.ts`:
+
+- `discover(options)` lists that agent's transcript files (path, size, modified time, and the folder
+  the chat ran in when that is cheap to know).
+- `read(ref)` turns one file into a `RawChat`: the session id, the folder, and a flat list of events
+  with kind, time, text, and for tool calls the files they edited or read.
+
+Add it to the list in `src/adapters/index.ts` and write a fixture test like
+`test/adapters.test.ts`. Everything after that (redaction, trimming, commit linking, the store) is shared.
+
+## What does not work yet
+
+See [docs/gaps.md](docs/gaps.md).
+
+## Develop
+
+```bash
+npm install
+npm run check   # typecheck, tests against real temporary git repositories, build
+```
+
+Tests never read a real transcript: fixtures are written by hand in `test/helpers/`.
