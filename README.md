@@ -14,7 +14,7 @@ src/money.ts:2
 
 It needs git and Node, nothing else: no account, no server, no API key, no model, and no network
 call anywhere. The owner named it Capture on 28 Nov 2026 (an earlier draft called it Wake). The package is
-`ocean-capture`, the command is `capture`, and the repository folder is `session-capture`.
+`ocean-capture`, and the command and the repository folder are both `capture`.
 
 ## Design (v0.1)
 
