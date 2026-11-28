@@ -315,7 +315,8 @@ export function capture(repo: Repo, store: Store, options: CaptureOptions): Capt
         cache.files[ref.path] = { size: ref.size, mtimeMs: ref.mtimeMs, state: "foreign" };
         report.elsewhere += 1;
       };
-      if (ref.cwd !== null && !repo.checkouts.some((checkout) => relativeTo(checkout, ref.cwd ?? "") !== null)) {
+      const startedIn = ref.cwd ?? adapter.peekCwd?.(ref) ?? null;
+      if (startedIn !== null && !repo.checkouts.some((checkout) => relativeTo(checkout, startedIn) !== null)) {
         foreign();
         continue;
       }
@@ -323,7 +324,10 @@ export function capture(repo: Repo, store: Store, options: CaptureOptions): Capt
       try {
         chat = adapter.read(ref, discover);
       } catch (error: unknown) {
+        // Remembered like another project's chat, so the same file is not tried, and warned about, on every capture.
         warnings.push(`Could not read ${ref.path}: ${error instanceof Error ? error.message : String(error)}`);
+        foreign();
+        report.elsewhere -= 1;
         continue;
       }
       if (chat === null || chat.events.length === 0 || !belongs(chat, repo)) {

@@ -145,14 +145,29 @@ test("capture can run mid-chat and again later: the stored chat is updated and n
   assert.equal(repo.json<WhyResult>(["why", "src/money.js:2"]).uncommittedLine, true);
 
   // The person commits by hand; the transcript has not changed, only git has.
-  const sha = commitAll(repo.root, "round refunds", 200);
+  commitAll(repo.root, "round refunds", 200);
   assert.deepEqual(repo.json<CaptureReport>(["capture"]).stored.map((entry) => [entry.change, entry.commits]), [["relinked", 1]]);
   assert.equal(repo.json<WhyResult>(["why", "src/money.js:2"]).commits[0]?.chats[0]?.link, "files");
+
+  // A short follow-up that edits the same file and is committed: why also shows the request that began the work.
+  chat
+    .user(210, "yes, and name the constant")
+    .tool(215, "Edit", { file_path: join(repo.root, "src/money.js"), old_string: "Math.round(amount)", new_string: "Math.round(amount * UNIT) / UNIT" }, "The file has been updated.")
+    .write(repo.claudeHome);
+  writeRepoFile(repo.root, "src/money.js", ROUNDED.replace("Math.round(amount)", "Math.round(amount * UNIT) / UNIT"));
+  commitAll(repo.root, "name the unit", 230);
+  repo.wake(["capture"]);
+  const followUp = repo.json<WhyResult>(["why", "src/money.js:2"]);
+  assert.equal(followUp.commits[0]?.chats[0]?.request?.text, "yes, and name the constant");
+  assert.deepEqual(followUp.commits[0]?.chats[0]?.earlier.map((request) => request.n), [1]);
+  assert.deepEqual(followUp.uncommitted, []);
+  writeRepoFile(repo.root, "src/money.js", ROUNDED);
+  const sha = commitAll(repo.root, "round refunds again", 240);
 
   // The chat goes on.
   chat.user(300, "now add a test for it").say(305, "Added.").write(repo.claudeHome);
   const third = repo.json<CaptureReport>(["capture"]);
-  assert.deepEqual(third.stored.map((entry) => [entry.change, entry.requests, entry.commits]), [["updated", 2, 1]]);
+  assert.deepEqual(third.stored.map((entry) => [entry.change, entry.requests, entry.commits]), [["updated", 3, 3]]);
   assert.equal(repo.json<CaptureReport>(["capture"]).stored.length, 0, "nothing changed, nothing rewritten");
   assert.equal(repo.json<WhyResult>(["why", "src/money.js:2"]).commits[0]?.sha, sha);
 });

@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 
 import {
   blockText,
+  isInjected,
   isObject,
   parseLine,
   str,
@@ -20,6 +21,8 @@ const HEAD_BYTES = 256 * 1024;
 
 /** Text a harness puts in the user's turn. None of it is something the person typed. */
 const INJECTED_PREFIXES = [
+  "<heartbeat>",
+  "<skill>",
   "<system-reminder>",
   "<command-name>",
   "<command-message>",
@@ -56,11 +59,6 @@ function headCwd(path: string): string | null {
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
-}
-
-function isInjected(text: string): boolean {
-  const start = text.trimStart();
-  return INJECTED_PREFIXES.some((prefix) => start.startsWith(prefix));
 }
 
 /** A tool call as one line of text plus the files it was pointed at. */
@@ -186,7 +184,7 @@ export const claudeCode: AgentAdapter = {
           case "text": {
             const text = str(block["text"]);
             if (text === undefined || text.trim().length === 0) break;
-            const kind = type === "assistant" ? "assistant" : meta || isInjected(text) ? "system" : "user";
+            const kind = type === "assistant" ? "assistant" : meta || isInjected(text, INJECTED_PREFIXES) ? "system" : "user";
             chat.events.push({ ...base, kind, text });
             break;
           }

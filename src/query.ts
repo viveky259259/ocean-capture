@@ -9,12 +9,24 @@ export const LINK_TEXT: Record<LinkHow, string> = {
   time: "weak: the commit was made while the chat was running",
 };
 
+/** With several agents in one repository many chats are "running" at any commit; listing them all explains nothing. */
+const MAX_WEAK_CHATS = 3;
+
 export interface WhyChat {
   id: string;
   agent: string;
   title: string | null;
   link: LinkHow;
-  request: { n: number; at: string | null; text: string; events: [number, number] } | null;
+  request: WhyRequest | null;
+  /** Earlier requests of the same chat that edited this file before the commit: a short "yes, commit" needs them. */
+  earlier: WhyRequest[];
+}
+
+export interface WhyRequest {
+  n: number;
+  at: string | null;
+  text: string;
+  events: [number, number];
 }
 
 export interface WhyCommit {
@@ -25,6 +37,8 @@ export interface WhyCommit {
   /** What the file was called in this commit, when it was renamed since. */
   path: string;
   chats: WhyChat[];
+  /** Chats that were only running at the time, beyond the few listed: a weak link that many chats can share. */
+  moreRunning: number;
 }
 
 export interface WhyResult {
@@ -39,15 +53,13 @@ export interface WhyResult {
   explained: boolean;
 }
 
+function requestOf(session: StoredSession, n: number | null): WhyRequest | null {
+  const request = session.requests.find((candidate) => candidate.n === n);
+  return request === undefined ? null : { n: request.n, at: request.at, text: request.text, events: [request.event, request.lastEvent] };
+}
+
 function chatFor(session: StoredSession, how: LinkHow, requestNumber: number | null): WhyChat {
-  const request = session.requests.find((candidate) => candidate.n === requestNumber);
-  return {
-    id: session.id,
-    agent: session.agent,
-    title: session.title,
-    link: how,
-    request: request === undefined ? null : { n: request.n, at: request.at, text: request.text, events: [request.event, request.lastEvent] },
-  };
+  return { id: session.id, agent: session.agent, title: session.title, link: how, request: requestOf(session, requestNumber), earlier: [] };
 }
 
 /** The chats and commits behind a file, or behind one line of it. Git decides the commits; the store explains them. */
@@ -76,14 +88,32 @@ export function why(repo: Repo, store: Store, file: string, line: number | null,
     // A weak link is only worth showing when nothing stronger ties this commit to a chat.
     const best = links[0]?.how;
     const chats: WhyChat[] = [];
+    let moreRunning = 0;
     for (const link of links) {
       if (best !== undefined && best !== "time" && link.how === "time") continue;
+      if (link.how === "time" && chats.length >= MAX_WEAK_CHATS) {
+        moreRunning += 1;
+        continue;
+      }
       const session = load(link.id);
       if (session === null) continue;
-      chats.push(chatFor(session, link.how, link.request));
+      const chat = chatFor(session, link.how, link.request);
+      if (link.how !== "time") {
+        const before = new Set<number>();
+        for (const name of new Set([file, path])) {
+          for (const touch of index.touches[name] ?? []) {
+            if (touch.id === link.id && touch.request !== null && touch.request !== link.request && (touch.at ?? "") <= new Date(commit.at + 999).toISOString()) before.add(touch.request);
+          }
+        }
+        chat.earlier = [...before]
+          .sort((a, b) => b - a)
+          .slice(0, MAX_WEAK_CHATS)
+          .flatMap((n) => requestOf(session, n) ?? []);
+      }
+      chats.push(chat);
       explainedBy.add(link.id);
     }
-    commits.push({ sha: commit.sha, at: new Date(commit.at).toISOString(), author: commit.author, subject: commit.subject, path, chats });
+    commits.push({ sha: commit.sha, at: new Date(commit.at).toISOString(), author: commit.author, subject: commit.subject, path, chats, moreRunning });
   }
 
   const uncommitted: WhyChat[] = [];
@@ -92,8 +122,8 @@ export function why(repo: Repo, store: Store, file: string, line: number | null,
     for (const touch of index.touches[name] ?? []) {
       const session = load(touch.id);
       if (session === null) continue;
-      // Already shown under a commit that carries this file for the same request.
-      const carried = session.commits.some((commit) => commit.request === touch.request && commit.files.some((entry) => names.has(entry.path)));
+      // Not "uncommitted" when a commit linked to this chat carries the file and was made after the edit.
+      const carried = session.commits.some((commit) => commit.how !== "time" && commit.at >= (touch.at ?? "").slice(0, 19) && commit.files.some((entry) => names.has(entry.path)));
       if (carried || uncommitted.some((chat) => chat.id === touch.id && chat.request?.n === touch.request)) continue;
       uncommitted.push(chatFor(session, "files", touch.request));
     }
@@ -182,7 +212,7 @@ export function search(store: Store, query: string, limit: number): SearchHit[] 
       score: Math.round(score * 1000) / 1000,
       request: { n: doc.request.n, at: doc.request.at, text: doc.request.text, events: [doc.request.event, doc.request.lastEvent] },
       snippet: snippetOf(doc.events, terms),
-      commits: doc.session.commits.filter((commit) => commit.request === doc.request.n).map((commit) => commit.sha),
+      commits: doc.session.commits.filter((commit) => commit.request === doc.request.n && commit.how !== "time").map((commit) => commit.sha),
     };
   });
   hits.sort((a, b) => b.score - a.score || (b.request.at ?? "").localeCompare(a.request.at ?? ""));

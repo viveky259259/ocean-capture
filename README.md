@@ -157,9 +157,24 @@ An adapter is one file in `src/adapters/` that implements `AgentAdapter` from `s
 Add it to the list in `src/adapters/index.ts` and write a fixture test like
 `test/adapters.test.ts`. Everything after that (redaction, trimming, commit linking, the store) is shared.
 
+## Measured, and not
+
+Measured on one Mac on 28 Nov 2026 (Node 26.13, macOS, arm64):
+
+- `npm run check`: typecheck, 22 tests, build, all passing.
+- A real repository with heavy agent use: 399 transcripts looked at (211 Claude Code, 188 Codex CLI), 91 chats
+  stored in 21 s on the first capture and 4 s on the next; 919 strings blanked by the redactor; the store was
+  130 MB. `why` answered in 0.3 s and `search` in 2.3 s.
+- A repository with no chats of its own, same Mac, 1,002 transcripts: 1 s.
+- Installing the packed tarball into an empty prefix: under 1 s, no dependencies fetched.
+
+Not measured, only reasoned: Windows and Linux behaviour (paths are compared without case on Windows and macOS,
+and the hook is a `sh` script, which Git for Windows runs); Node 22.18 itself (the code uses nothing newer, but
+it was run on Node 26 only); how often the redactor misses a secret.
+
 ## What does not work yet
 
-See [docs/gaps.md](docs/gaps.md).
+See [docs/gaps.md](docs/gaps.md). The attendee steps are in [docs/workshop-quickstart.md](docs/workshop-quickstart.md).
 
 ## Develop
 

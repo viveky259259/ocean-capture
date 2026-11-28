@@ -82,6 +82,7 @@ function chatLines(chat: WhyChat, indent: string, showLink: boolean): string[] {
     lines.push(`${indent}asked: "${oneLine(chat.request.text, 160)}"`);
     lines.push(`${indent}read:  wake show ${chat.id} ${chat.request.events[0]}-${chat.request.events[1]}`);
   }
+  for (const request of chat.earlier) lines.push(`${indent}earlier, request ${request.n}: "${oneLine(request.text, 140)}"`);
   return lines;
 }
 
@@ -93,6 +94,7 @@ function formatWhy(result: WhyResult): string {
     lines.push(`  commit ${commit.sha.slice(0, 7)}  ${commit.at.slice(0, 10)}  ${commit.author}  "${oneLine(commit.subject, 80)}"${renamed}`);
     if (commit.chats.length === 0) lines.push("    no stored chat explains this commit");
     for (const chat of commit.chats) lines.push(...chatLines(chat, "    ", true));
+    if (commit.moreRunning > 0) lines.push(`    ...and ${commit.moreRunning} more chats were running at the time`);
   }
   if (result.uncommitted.length > 0) {
     lines.push("  edited in a chat, not in a linked commit yet:");
@@ -246,6 +248,9 @@ function run(argv: readonly string[]): number {
       const { file, line } = parseTarget(repo, process.cwd(), target);
       if (!existsSync(resolve(repo.root, file)) && line !== null) throw usage(`${file} does not exist in this repository.`, "Check the spelling; paths are relative to where you are.");
       const result = why(repo, store, file, line, limit);
+      if (result.commits.length === 0 && result.uncommitted.length === 0 && !existsSync(resolve(repo.root, file))) {
+        throw usage(`${file} does not exist in this repository, and git has no history for it.`, "Check the spelling; paths are relative to where you are.");
+      }
       if (values.json) json(result);
       else print(formatWhy(result));
       return result.explained ? EXIT_OK : EXIT_NOTHING_FOUND;

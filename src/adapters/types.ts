@@ -66,6 +66,11 @@ export interface AgentAdapter {
   /** Where this adapter looks, for `status` and for error messages. */
   locations(options: Pick<DiscoverOptions, "home" | "env">): string[];
   discover(options: DiscoverOptions): TranscriptRef[];
+  /**
+   * Optional: the folder a chat ran in, read from the start of its file, for refs whose `cwd` is null. Lets a
+   * capture skip another project's transcript without reading all of it. Null when it cannot tell.
+   */
+  peekCwd?(ref: TranscriptRef): string | null;
   /** Null when the file is not a chat of this agent after all. Must tolerate a half-written last line. */
   read(ref: TranscriptRef, options: DiscoverOptions): RawChat | null;
 }
@@ -105,4 +110,14 @@ export function blockText(content: unknown): string {
     else if (isObject(block) && typeof block["text"] === "string") parts.push(block["text"]);
   }
   return parts.join("\n");
+}
+
+/**
+ * True for text a harness put in the user's turn: none of it is something the person typed. Besides each agent's
+ * known openers, anything that opens with a lower-case tag holding a hyphen or underscore (`<task-notification>`,
+ * `<environment_context>`) is treated as injected: HTML a person pastes does not start that way.
+ */
+export function isInjected(text: string, prefixes: readonly string[]): boolean {
+  const start = text.trimStart();
+  return prefixes.some((prefix) => start.startsWith(prefix)) || /^<[a-z]+[-_][a-z_-]*>/.test(start);
 }

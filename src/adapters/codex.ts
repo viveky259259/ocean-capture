@@ -1,9 +1,10 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import * as zlib from "node:zlib";
 
 import {
   blockText,
+  isInjected,
   isObject,
   parseLine,
   str,
@@ -18,6 +19,8 @@ import {
 
 /** Text the harness puts in the user's turn. */
 const INJECTED_PREFIXES = [
+  "<heartbeat>",
+  "<skill>",
   "<environment_context>",
   "<user_instructions>",
   "<turn_aborted>",
@@ -30,6 +33,11 @@ const INJECTED_PREFIXES = [
 
 /** Older Codex sessions are stored zstd-compressed. Node gained zstd in 22.15, so look it up instead of assuming. */
 const zstdDecompress = (zlib as unknown as { zstdDecompressSync?: (data: Buffer) => Buffer }).zstdDecompressSync;
+
+/** How much of a session's start is read to learn its folder; the first line holds it. */
+const HEAD_BYTES = 128 * 1024;
+/** A transcript larger than this on disk is not read into memory (seen in the wild: a 2.7 GB compressed session). */
+const MAX_BYTES = 256 * 1024 * 1024;
 
 function base(options: Pick<DiscoverOptions, "home" | "env">): string {
   return options.env["WAKE_CODEX_HOME"] ?? options.env["CODEX_HOME"] ?? join(options.home, ".codex");
@@ -135,7 +143,32 @@ export const codex: AgentAdapter = {
     return refs;
   },
 
+  peekCwd(ref) {
+    let fd: number | undefined;
+    try {
+      fd = openSync(ref.path, "r");
+      const buffer = Buffer.alloc(Math.min(HEAD_BYTES, ref.size));
+      const head = buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, 0));
+      // A cut-off zstd stream still decompresses as far as it goes when asked to flush instead of finish.
+      const text = ref.path.endsWith(".zst")
+        ? zlib.zstdDecompressSync(head, { finishFlush: zlib.constants.ZSTD_e_flush }).toString("utf8")
+        : head.toString("utf8");
+      const match = /"cwd":("(?:[^"\\]|\\.)*")/.exec(text.split("\n")[0] ?? "");
+      if (match?.[1] === undefined) return null;
+      const value: unknown = JSON.parse(match[1]);
+      return typeof value === "string" ? value : null;
+    } catch {
+      return null;
+    } finally {
+      if (fd !== undefined) closeSync(fd);
+    }
+  },
+
   read(ref, options) {
+    if (ref.size > MAX_BYTES) {
+      options.warn(`Skipped ${ref.path}: at ${Math.round(ref.size / 1024 / 1024)} MB it is too large to read in this version.`);
+      return null;
+    }
     const text = readText(ref.path);
     if (text === null) {
       options.warn(`Skipped a compressed Codex session (${ref.path}): reading .zst needs Node 22.15 or later.`);
@@ -175,8 +208,7 @@ export const codex: AgentAdapter = {
           const role = payload["role"];
           if (role === "assistant") chat.events.push(event("assistant", body));
           else if (role === "user") {
-            const start = body.trimStart();
-            chat.events.push(event(INJECTED_PREFIXES.some((prefix) => start.startsWith(prefix)) ? "system" : "user", body));
+            chat.events.push(event(isInjected(body, INJECTED_PREFIXES) ? "system" : "user", body));
           }
           break;
         }
