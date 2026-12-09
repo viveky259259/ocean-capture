@@ -201,6 +201,12 @@ function addedLines(text: string): string[] {
   return lines;
 }
 
+/** A stored, repository-relative path and a path as a shell command wrote it (relative to its folder, or absolute). */
+function sameWritten(stored: string, written: string): boolean {
+  const path = written.replaceAll("\\", "/");
+  return path === stored || path.endsWith(`/${stored}`) || stored.endsWith(`/${path}`);
+}
+
 /** One file a chat changed in one event, with the lines the event says it added (empty when it does not say). */
 export interface ChatEdit {
   at: number;
@@ -215,8 +221,14 @@ export function chatEdits(session: StoredSession): ChatEdit[] {
   for (const event of session.events) {
     if (event.at === null) continue;
     // A shell command's text is the command, not a diff: the lines it wrote are in its heredocs and echoes.
-    const added = event.tool !== undefined && SHELL_TOOLS.has(event.tool) ? shellWrites(event.text).flatMap((write) => write.added) : addedLines(event.text);
-    for (const file of event.files ?? []) if (file.how === "edit") edits.push({ at: Date.parse(event.at), event: event.n, path: file.path, added });
+    const patched = addedLines(event.text);
+    const writes = event.tool !== undefined && SHELL_TOOLS.has(event.tool) ? shellWrites(event.text) : [];
+    for (const file of event.files ?? []) {
+      if (file.how !== "edit") continue;
+      // Each file gets only the lines written to it, plus any patch lines the event carries.
+      const own = writes.find((write) => sameWritten(file.path, write.path));
+      edits.push({ at: Date.parse(event.at), event: event.n, path: file.path, added: own === undefined ? patched : [...patched, ...own.added] });
+    }
   }
   return edits;
 }

@@ -124,7 +124,7 @@ test("why follows a line that later commits moved, and a file that was renamed",
   assert.equal(moved.commits[0]?.path, "src/money.js");
   assert.equal(moved.commits[0]?.chats[0]?.id, CLAUDE);
 
-  assert.match(repo.run(["why", "src/payments.js:1"]).stdout, /made after the last `capture`/);
+  assert.match(repo.run(["why", "src/payments.js:1"]).stdout, /not seen by the last `capture`/);
   repo.run(["capture"]);
   const added = repo.run(["why", "src/payments.js:1"]);
   assert.equal(added.status, 1, "a line no chat wrote is reported as unexplained once the store has seen its commit");
@@ -360,8 +360,8 @@ test("a commit made after the last capture is reported as not linked yet, not as
   assert.equal(stale.commits[0]?.afterCapture, true);
   assert.equal(stale.afterCapture, true);
   const text = repo.run(["why", "src/money.js:2"]).stdout;
-  assert.match(text, /made after the last `capture`, so no chat has been linked to it yet/);
-  assert.match(text, /Run `capture` to read the chats again/);
+  assert.match(text, /not seen by the last `capture` \(committed or fetched since\), so no chat is linked to it yet/);
+  assert.match(text, /If an agent chat made it, run `capture` to link it/);
   assert.match(text, /`capture hook install` does that after every commit/);
   assert.doesNotMatch(text, /No stored chat explains this/);
 
@@ -447,6 +447,21 @@ test("one commit carrying two requests' edits: each line names the request that 
   // A line no edit wrote (it was in the file before) keeps the commit's request.
   const unchanged = repo.json<WhyResult>(["why", "src/money.js"]).commits[0]?.chats[0];
   assert.deepEqual([unchanged?.request?.n, unchanged?.wroteLine], [2, false], "a whole-file question has no line to match");
+});
+
+test("a short piece another request added does not take the line from the request that wrote it", (t) => {
+  const repo = createTestRepo(t);
+  new ClaudeChat(CLAUDE_ID, repo.root)
+    .user(10, "retry the charge")
+    .tool(15, "Edit", { file_path: join(repo.root, "src/money.js"), old_string: "  return amount;", new_string: "  return retry(amount);" }, "The file has been updated.")
+    .user(20, "rename floor in refund")
+    .tool(25, "Edit", { file_path: join(repo.root, "src/money.js"), old_string: "floor", new_string: "retry" }, "The file has been updated.")
+    .write(repo.claudeHome);
+  writeRepoFile(repo.root, "src/money.js", MONEY_JS.replace("  return amount;", "  return retry(amount);").replace("floor", "retry"));
+  commitAll(repo.root, "retry", 200);
+  repo.run(["capture"]);
+  const charge = repo.json<WhyResult>(["why", "src/money.js:6"]).commits[0]?.chats[0];
+  assert.deepEqual([charge?.request?.n, charge?.wroteLine], [1, true], "\"retry\" alone is too short to claim the line");
 });
 
 test("errors say what to do, with the documented exit codes", (t) => {

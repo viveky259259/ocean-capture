@@ -26,6 +26,8 @@ interface Command {
   redirects: Redirect[];
   /** What heredocs fed this command, in order. */
   stdin: string[];
+  /** How many subshells `( ... )` it runs in: a `cd` inside one does not move the commands after it. */
+  depth: number;
 }
 
 interface PendingHeredoc {
@@ -40,7 +42,8 @@ interface PendingHeredoc {
  */
 function parse(script: string): Command[] {
   const commands: Command[] = [];
-  let command: Command = { words: [], redirects: [], stdin: [] };
+  let depth = 0;
+  let command: Command = { words: [], redirects: [], stdin: [], depth };
   let word: Word | null = null;
   let pendingOp: { op: string; fd: string | null } | null = null;
   const heredocs: PendingHeredoc[] = [];
@@ -64,7 +67,7 @@ function parse(script: string): Command[] {
     endWord();
     pendingOp = null;
     if (command.words.length > 0 || command.redirects.length > 0) commands.push(command);
-    command = { words: [], redirects: [], stdin: [] };
+    command = { words: [], redirects: [], stdin: [], depth };
   };
   const current = (): Word => (word ??= { text: "", dynamic: false });
   /** Reads `$(...)`, `${...}` or a backtick span starting at `start`, returns the index after it. */
@@ -105,10 +108,18 @@ function parse(script: string): Command[] {
     } else if (c === " " || c === "\t" || c === "\r") {
       endWord();
       i += 1;
+    } else if (word === null && command.words.length === 0 && (script.startsWith("((", i) || /^\[\[\s/.test(script.slice(i, i + 3)))) {
+      // `(( n > 3 ))` and `[[ $a > b ]]` compare; their `>` writes nothing. Skipped whole.
+      const close = script.startsWith("((", i) ? "))" : "]]";
+      const end = script.indexOf(close, i + 2);
+      i = end === -1 ? script.length : end + 2;
     } else if (c === "#" && word === null) {
       while (i < script.length && script[i] !== "\n") i += 1;
     } else if (c === ";" || c === "|" || c === "(" || c === ")" || (c === "&" && script[i + 1] !== ">")) {
       endCommand();
+      if (c === "(") depth += 1;
+      else if (c === ")") depth = Math.max(0, depth - 1);
+      command.depth = depth;
       i += c === "&" || c === "|" ? (script[i + 1] === c || script[i + 1] === "&" ? 2 : 1) : 1;
     } else if (c === ">" || c === "<" || c === "&") {
       // A word of digits right before `>` is the file descriptor it redirects.
@@ -244,6 +255,9 @@ function inPlaceFiles(name: string, args: readonly Word[]): Word[] | null {
  * itself (a formatter, `npm install`, a Python script) is not seen.
  */
 export function shellWrites(script: string): ShellWrite[] {
+  // A patch sent through the shell (`apply_patch`) is code, not shell: its `=>` and `>` write nothing. Its files
+  // are read from the patch headers.
+  if (script.includes("*** Begin Patch")) return [];
   const found = new Map<string, Set<string>>();
   /** The folder relative paths are in: "" for the event's own folder, null once a `cd` went somewhere unknown. */
   let folder: string | null = "";
@@ -259,7 +273,11 @@ export function shellWrites(script: string): ShellWrite[] {
     found.set(path, entry);
   };
 
+  const outer: (string | null)[] = [];
   for (const command of parse(script)) {
+    // Entering a subshell keeps the folder it started in; leaving it goes back there.
+    while (outer.length < command.depth) outer.push(folder);
+    while (outer.length > command.depth) folder = outer.pop() ?? null;
     let words = command.words;
     while (words.length > 0 && (WRAPPERS.has(words[0]?.text ?? "") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0]?.text ?? ""))) words = words.slice(1);
     const name = posix.basename(words[0]?.text ?? "");
@@ -283,7 +301,8 @@ export function shellWrites(script: string): ShellWrite[] {
 
     if (name === "tee") for (const target of positional(args)) add(target, lines(stdin));
     else if (name === "sed" || name === "perl") for (const target of inPlaceFiles(name, args) ?? []) add(target, []);
-    else if (name === "cp" || name === "install") {
+    else if ((name === "cp" || name === "install") && !args.some((w) => w.text === "-t" || w.text.startsWith("--target-directory"))) {
+      // With `-t DIR` the destination comes first; the files it makes are not named, so none is claimed.
       const paths = positional(args);
       const destination = paths.at(-1);
       if (paths.length >= 2 && destination !== undefined) add(destination, []);

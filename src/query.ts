@@ -10,6 +10,9 @@ export const LINK_TEXT: Record<LinkHow, string> = {
   time: "weak: the commit was made while the chat was running",
 };
 
+/** The shortest part of a line that can tie it to the edit that added it. */
+const MIN_PIECE = 12;
+
 /** With several agents in one repository many chats are "running" at any commit; listing them all explains nothing. */
 const MAX_WEAK_CHATS = 3;
 
@@ -45,7 +48,7 @@ export interface WhyCommit {
   chats: WhyChat[];
   /** Chats that were only running at the time, beyond the few listed: a weak link that many chats can share. */
   moreRunning: number;
-  /** No chat is linked because the commit was made after the last `capture`: capturing again may link one. */
+  /** No chat is linked and the last `capture` had not seen the commit (made or fetched since): capturing again may link one. */
   afterCapture: boolean;
 }
 
@@ -79,7 +82,12 @@ function chatFor(session: StoredSession, how: LinkHow, requestNumber: number | n
 function lineRequest(session: StoredSession, names: ReadonlySet<string>, text: string, upTo: number): number | null {
   const line = text.trim();
   if (line.length < 4) return null;
-  const edit = chatEdits(session).findLast((candidate) => candidate.at <= upTo && names.has(candidate.path) && candidate.added.some((added) => line.includes(added) || added.includes(line)));
+  const edits = chatEdits(session).filter((candidate) => candidate.at <= upTo && names.has(candidate.path));
+  // The line exactly as an edit added it first; a piece of it only when the piece is long enough to mean something,
+  // so a common line such as `} else {` is not credited to whichever edit last added one.
+  const edit =
+    edits.findLast((candidate) => candidate.added.includes(line)) ??
+    edits.findLast((candidate) => candidate.added.some((added) => Math.min(added.length, line.length) >= MIN_PIECE && (line.includes(added) || added.includes(line))));
   return edit === undefined ? null : requestAt(session.requests, edit.event);
 }
 

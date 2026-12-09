@@ -233,7 +233,13 @@ export function tips(repo: Repo): string[] {
 /** True when no commit in `known` has `sha` in its history: the commit was made after they were recorded. */
 export function newerThan(root: string, sha: string, known: readonly string[]): boolean {
   if (known.length === 0) return true;
-  const output = tryGit(root, ["rev-list", "--max-count=1", sha, "--not", ...known]);
-  // A recorded tip that no longer exists (a deleted branch) makes rev-list fail; then nothing is claimed.
+  let output = tryGit(root, ["rev-list", "--max-count=1", sha, "--not", ...known]);
+  if (output === null) {
+    // A recorded tip that is gone (a deleted branch after gc, another repository's store) makes rev-list fail:
+    // ask again with the tips that still exist. With none left, nothing is claimed.
+    const present = known.filter((tip) => tryGit(root, ["cat-file", "-e", `${tip}^{commit}`]) !== null);
+    if (present.length === 0 || present.length === known.length) return false;
+    output = tryGit(root, ["rev-list", "--max-count=1", sha, "--not", ...present]);
+  }
   return output !== null && output.trim().length > 0;
 }

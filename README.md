@@ -88,8 +88,9 @@ For one line, `why` names the request whose edit wrote that line (matched by the
 The chat's other requests that edited the file are listed under it as earlier or later.
 
 Each `capture` records the commits every branch points at. When `why` reaches a commit made after that,
-it says so ("made after the last `capture`") instead of calling the line unexplained: run `capture`
-again, or `capture hook install` so it runs after every commit.
+it says so ("not seen by the last `capture`") instead of calling the line unexplained: run `capture`
+again, or `capture hook install` so it runs after every commit. A commit fetched from elsewhere is reported
+the same way until the next capture.
 
 ### Privacy model
 

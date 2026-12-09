@@ -96,7 +96,7 @@ function formatWhy(result: WhyResult, hookInstalled: boolean): string {
   for (const commit of result.commits) {
     const renamed = commit.path !== result.file ? `  (then named ${commit.path})` : "";
     lines.push(`  commit ${commit.sha.slice(0, 7)}  ${commit.at.slice(0, 10)}  ${commit.author}  "${oneLine(commit.subject, 80)}"${renamed}`);
-    if (commit.afterCapture) lines.push("    made after the last `capture`, so no chat has been linked to it yet");
+    if (commit.afterCapture) lines.push("    not seen by the last `capture` (committed or fetched since), so no chat is linked to it yet");
     else if (commit.chats.length === 0) lines.push("    no stored chat explains this commit");
     for (const chat of commit.chats) lines.push(...chatLines(chat, "    ", true));
     if (commit.moreRunning > 0) lines.push(`    ...and ${commit.moreRunning} more chats were running at the time`);
@@ -107,7 +107,7 @@ function formatWhy(result: WhyResult, hookInstalled: boolean): string {
   }
   if (result.commits.length === 0 && result.uncommitted.length === 0 && !result.uncommittedLine) lines.push("  git has no commit for this file yet.");
   if (result.afterCapture) {
-    lines.push("", "Run `capture` to read the chats again and link commits made since, then ask again.");
+    lines.push("", "If an agent chat made it, run `capture` to link it, then ask again.");
     if (!hookInstalled) lines.push("`capture hook install` does that after every commit.");
   } else if (!result.explained) {
     lines.push("", "No stored chat explains this. If an agent wrote it, run `capture` and ask again;", "chats older than 30 days need `capture --since all`.");

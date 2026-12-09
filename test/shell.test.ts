@@ -35,3 +35,11 @@ test("nothing is guessed: variables, globs, descriptors, comments and quoted tex
   assert.deepEqual(paths("python3 - <<'EOF'\nopen('a.txt', 'w').write('x > y')\nEOF"), [], "a program that writes files itself is not seen");
   assert.deepEqual(paths("flutter pub add http"), []);
 });
+
+test("subshells, arithmetic, [[ ]] tests, patches and cp -t name no wrong file", () => {
+  assert.deepEqual(shellWrites("(cd packages/web && npm run build) && echo 'built ok now' > status.txt"), [{ path: "status.txt", added: ["built ok now"] }], "a cd inside ( ) stays there");
+  assert.deepEqual(paths("(cd web && echo hi > a.txt); echo hello > b.txt"), ["web/a.txt", "b.txt"]);
+  assert.deepEqual(paths("(( n > 3 )) && echo ok; [[ $x > y ]] && echo ok"), []);
+  assert.deepEqual(paths("apply_patch *** Begin Patch\n*** Update File: src/a.ts\n@@\n+const f = (x) => x + 1;\n+if (a > limit) go();\n*** End Patch"), [], "a patch's => and > are code");
+  assert.deepEqual(paths("cp -t dest a.txt b.txt"), [], "with -t the sources come last; nothing is claimed");
+});
