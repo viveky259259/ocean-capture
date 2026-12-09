@@ -197,6 +197,8 @@ export interface BlameResult {
   commit: CommitInfo | null;
   /** What the file was called in that commit. */
   path: string;
+  /** The line as it is now. */
+  text: string;
 }
 
 /** The commit that last changed one line. Throws a CaptureError a person can act on when the line cannot be blamed. */
@@ -211,8 +213,10 @@ export function blameLine(root: string, path: string, line: number): BlameResult
   const sha = lines[0]?.split(" ")[0] ?? "";
   const field = (name: string): string => lines.find((entry) => entry.startsWith(`${name} `))?.slice(name.length + 1) ?? "";
   const filename = field("filename") || path;
-  if (/^0+$/.test(sha)) return { commit: null, path: filename };
-  return { commit: { sha, at: Number(field("committer-time")) * 1000, author: field("author"), subject: field("summary"), files: [] }, path: filename };
+  // Porcelain output ends with the line itself, after a tab.
+  const text = lines.find((entry) => entry.startsWith("\t"))?.slice(1) ?? "";
+  if (/^0+$/.test(sha)) return { commit: null, path: filename, text };
+  return { commit: { sha, at: Number(field("committer-time")) * 1000, author: field("author"), subject: field("summary"), files: [] }, path: filename, text };
 }
 
 /** The commits every branch and every checkout's HEAD point at: what a capture has seen of the history. */

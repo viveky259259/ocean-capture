@@ -77,12 +77,16 @@ function print(text: string): void {
 }
 
 function chatLines(chat: WhyChat, indent: string, showLink: boolean): string[] {
-  const lines = [`${indent}chat ${chat.id} (${agentLabel(chat.agent)})${chat.request === null ? "" : `, request ${chat.request.n}`}${showLink ? `, link: ${LINK_TEXT[chat.link]}` : ""}`];
+  const lines = [`${indent}chat ${chat.id} (${agentLabel(chat.agent)})${chat.request === null ? "" : `, request ${chat.request.n}${chat.wroteLine ? " (wrote this line)" : ""}`}${showLink ? `, link: ${LINK_TEXT[chat.link]}` : ""}`];
   if (chat.request !== null) {
     lines.push(`${indent}asked: "${oneLine(chat.request.text, 160)}"`);
     lines.push(`${indent}read:  capture show ${chat.id} ${chat.request.events[0]}-${chat.request.events[1]}`);
   }
-  for (const request of chat.earlier) lines.push(`${indent}earlier, request ${request.n}: "${oneLine(request.text, 140)}"`);
+  for (const request of chat.earlier) {
+    // With the line's own request shown, the commit's later requests can be listed here too.
+    const when = chat.request !== null && request.n > chat.request.n ? "later" : "earlier";
+    lines.push(`${indent}${when}, request ${request.n}: "${oneLine(request.text, 140)}"`);
+  }
   return lines;
 }
 

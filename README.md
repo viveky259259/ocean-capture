@@ -83,6 +83,10 @@ weaker link when a stronger one exists for the same commit:
 
 A file a chat edited that no commit carries yet is still reported by `why`, as an uncommitted edit.
 
+For one line, `why` names the request whose edit wrote that line (matched by the line's text, marked
+"wrote this line"), not only the commit's request: one commit often carries several requests' edits.
+The chat's other requests that edited the file are listed under it as earlier or later.
+
 Each `capture` records the commits every branch points at. When `why` reaches a commit made after that,
 it says so ("made after the last `capture`") instead of calling the line unexplained: run `capture`
 again, or `capture hook install` so it runs after every commit.

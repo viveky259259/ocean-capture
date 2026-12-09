@@ -75,7 +75,7 @@ function belongs(chat: RawChat, repo: Repo): boolean {
   return false;
 }
 
-function requestAt(requests: readonly StoredRequest[], event: number): number | null {
+export function requestAt(requests: readonly StoredRequest[], event: number): number | null {
   return requests.findLast((request) => request.event <= event)?.n ?? null;
 }
 
@@ -201,19 +201,33 @@ function addedLines(text: string): string[] {
   return lines;
 }
 
-/** Finds the commits a stored chat explains. Git says what happened; the chat only has to be tied to it. */
-export function linkCommits(session: StoredSession, repo: Repo, graceMs: number): StoredCommit[] {
-  if (session.startedAt === null || session.endedAt === null) return [];
-  // A chat explains nothing that was committed before its first request.
-  const start = Date.parse(session.requests[0]?.at ?? session.startedAt);
-  const end = Date.parse(session.endedAt);
-  const edits: { at: number; event: number; path: string; added: string[] }[] = [];
+/** One file a chat changed in one event, with the lines the event says it added (empty when it does not say). */
+export interface ChatEdit {
+  at: number;
+  event: number;
+  path: string;
+  added: string[];
+}
+
+/** Every edit of a stored chat, in order. */
+export function chatEdits(session: StoredSession): ChatEdit[] {
+  const edits: ChatEdit[] = [];
   for (const event of session.events) {
     if (event.at === null) continue;
     // A shell command's text is the command, not a diff: the lines it wrote are in its heredocs and echoes.
     const added = event.tool !== undefined && SHELL_TOOLS.has(event.tool) ? shellWrites(event.text).flatMap((write) => write.added) : addedLines(event.text);
     for (const file of event.files ?? []) if (file.how === "edit") edits.push({ at: Date.parse(event.at), event: event.n, path: file.path, added });
   }
+  return edits;
+}
+
+/** Finds the commits a stored chat explains. Git says what happened; the chat only has to be tied to it. */
+export function linkCommits(session: StoredSession, repo: Repo, graceMs: number): StoredCommit[] {
+  if (session.startedAt === null || session.endedAt === null) return [];
+  // A chat explains nothing that was committed before its first request.
+  const start = Date.parse(session.requests[0]?.at ?? session.startedAt);
+  const end = Date.parse(session.endedAt);
+  const edits = chatEdits(session);
   const linked: StoredCommit[] = [];
   for (const commit of commitsBetween(repo.root, start - 2_000, end + graceMs)) {
     // A commit's time is in whole seconds; an event a fraction of a second "after" it may have come before.
