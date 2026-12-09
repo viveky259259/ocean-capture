@@ -5,7 +5,7 @@ import test from "node:test";
 
 import { CaptureError, EXIT_HUB, EXIT_NOT_SENT, EXIT_OK, EXIT_USAGE } from "../src/errors.ts";
 import type { Redactor } from "../src/redact.ts";
-import { share, signIn, type ShareBody, type ShareDeps, type ShareInput } from "../src/share.ts";
+import { AGENT_CHAT_WRITE_SCOPE, share, signIn, type ShareBody, type ShareDeps, type ShareInput } from "../src/share.ts";
 import type { StoredEvent, StoredSession } from "../src/store.ts";
 import { createTestRepo } from "./helpers/repo.ts";
 import { fakeGh, startFakeHub, writeStoredSession, type FakeHub } from "./helpers/share.ts";
@@ -134,7 +134,7 @@ test("--json after a send prints only the hub's answer", async (t) => {
 test("the hub's refusals map to clear messages and exit codes", async (t) => {
   const cases: [number, unknown, number, RegExp][] = [
     [401, { error: "unauthorized" }, EXIT_HUB, /did not accept your sign-in/],
-    [403, { error: "forbidden" }, EXIT_HUB, /does not let you share/],
+    [403, { error: "insufficient_scope" }, EXIT_HUB, /lacks the agent-chat write permission/],
     [413, { error: "too large" }, EXIT_NOT_SENT, /too large/],
     [400, { error: "turn 2 has a speaker" }, EXIT_NOT_SENT, /refused the chat: turn 2 has a speaker/],
     [500, { error: "boom" }, EXIT_HUB, /hub failed \(500\)/],
@@ -149,6 +149,23 @@ test("the hub's refusals map to clear messages and exit codes", async (t) => {
       String(status),
     );
   }
+});
+
+test("the sign-in asks for the agent-chat write scope, named once for every client", async (t) => {
+  assert.equal(AGENT_CHAT_WRITE_SCOPE, "ocean:agent-chat:write");
+  const hub = await startFakeHub(t, { pending: 0 });
+  assert.equal(await share(input({ yes: true }), harness(hub).deps), EXIT_OK);
+  const device = hub.requests.find((request) => request.path === "/oauth/device");
+  assert.equal(new URLSearchParams(device?.body ?? "").get("scope"), AGENT_CHAT_WRITE_SCOPE);
+});
+
+test("a 403 says the sign-in lacks the write permission, and what to ask an admin for", async (t) => {
+  const hub = await startFakeHub(t, { pending: 0, uploadStatus: 403, uploadBody: { error: "insufficient_scope" } });
+  await assert.rejects(
+    share(input({ yes: true }), harness(hub).deps),
+    (error: unknown) =>
+      error instanceof CaptureError && error.exitCode === EXIT_HUB && /lacks the agent-chat write permission/.test(error.message) && /ask your Ocean admin/i.test(error.hint) && error.hint.includes("ocean:agent-chat:write"),
+  );
 });
 
 test("a 201 without a valid chat id is a hub failure, not a success", async (t) => {

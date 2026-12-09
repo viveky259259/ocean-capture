@@ -188,6 +188,8 @@ Settings, from the environment (your hub's operator gives the values; there are 
 | `CAPTURE_AUTH_DEVICE_URL` | The device authorization endpoint (RFC 8628) |
 | `CAPTURE_AUTH_TOKEN_URL` | The token endpoint |
 
+The sign-in asks for the scope `ocean:agent-chat:write`, which the hub requires to accept a chat; if your
+account lacks it, the hub answers 403 and Capture says to ask your Ocean admin for it.
 Every address must be https (plain http only for `localhost` or `127.0.0.1`). It also needs `gh`, signed in to
 GitHub. Not yet: the sign-in is not remembered, so each share signs in again, and the token is held in memory
 only for that one upload.

@@ -115,6 +115,8 @@ export async function startFakeHub(t: TestContext, options: FakeHubOptions = {})
       const form = new URLSearchParams(body);
       if (path === "/oauth/device" && request.method === "POST") {
         if (form.get("client_id") !== "client_fake") return reply(400, { error: "invalid_client" });
+        // PR C (ocean-platform #473): the hub accepts only tokens carrying this scope, so the client must ask for it.
+        if (form.get("scope") !== "ocean:agent-chat:write") return reply(400, { error: "invalid_scope" });
         return reply(200, {
           device_code: "device-code-1",
           user_code: "WDJB-MJHT",

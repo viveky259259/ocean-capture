@@ -12,6 +12,11 @@ import { createShareRedactor, SHARE_REDACTION, type Redactor } from "./redact.ts
 import type { StoredSession } from "./store.ts";
 
 export const SHARE_SCHEMA = "ocean.agent-chat.v2";
+/**
+ * The scope a hub requires on the user token for `POST` and `DELETE /v1/agent-chats` (ocean-platform #473); without
+ * it the hub answers 403. Asked for in the device authorization request. Ocean Terminal uses the same name.
+ */
+export const AGENT_CHAT_WRITE_SCOPE = "ocean:agent-chat:write";
 /** The hub refuses total turn text over 256 KiB (413); a client keeps the earliest turns that fit. */
 export const MAX_TURN_BYTES = 256 * 1024;
 const GH_TIMEOUT_MS = 60_000;
@@ -206,7 +211,7 @@ export async function signIn(config: AuthConfig, deps: SignInDeps): Promise<stri
     headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
     body: new URLSearchParams(fields).toString(),
   });
-  const started = await post(deps, config.deviceUrl, form({ client_id: config.clientId }), "sign-in");
+  const started = await post(deps, config.deviceUrl, form({ client_id: config.clientId, scope: AGENT_CHAT_WRITE_SCOPE }), "sign-in");
   const device = await readJson(started);
   const { device_code: deviceCode, user_code: userCode, verification_uri: uri, verification_uri_complete: complete } = device;
   if (!started.ok || typeof deviceCode !== "string" || typeof userCode !== "string" || typeof uri !== "string") {
@@ -250,7 +255,12 @@ export async function postChat(hub: string, token: string, body: ShareBody, fetc
     return { chat_id: chatId, uploaded_at: typeof value["uploaded_at"] === "string" ? oneLine(value["uploaded_at"], 40) : "" };
   }
   if (response.status === 401) throw hubError("the hub did not accept your sign-in (401).", "Check that --hub and the sign-in settings belong to the same Ocean hub, then try again.");
-  if (response.status === 403) throw hubError("the hub does not let you share chats for this repository (403).", "Ask your Ocean admin whether the repository is enrolled.");
+  if (response.status === 403) {
+    throw hubError(
+      "the hub refused the upload (403): your sign-in lacks the agent-chat write permission.",
+      `Ask your Ocean admin to grant your account the \`${AGENT_CHAT_WRITE_SCOPE}\` scope for Capture's sign-in client (and to check the repository is enrolled), then run \`capture share\` again. Nothing was stored.`,
+    );
+  }
   if (response.status === 413) throw new CaptureError(EXIT_NOT_SENT, "the hub refused the chat as too large (413).", "Capture keeps chats under 256 KiB; the hub's limit may be lower. Nothing was stored.");
   if (response.status === 400) throw new CaptureError(EXIT_NOT_SENT, `the hub refused the chat: ${said.length > 0 ? oneLine(said) : "bad request (400)"}.`, "Nothing was stored. This Capture may be older than the hub; update it and try again.");
   if (response.status >= 500) throw hubError(`the hub failed (${response.status}).`, "Try again later. Nothing was confirmed as stored.");
