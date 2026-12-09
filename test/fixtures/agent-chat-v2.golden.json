@@ -1,0 +1,120 @@
+{
+  "$comment": "ADR-0021: one uploaded chat, as a client sends it (request), as the hub stores it (stored) and as Assurance records it (record). Every repository that writes or reads ocean.agent-chat.v2 checks this file.",
+  "subject": {
+    "tenant_id": "ten_0000000000P81P51SVJMC880XE",
+    "repository": "ocean/test",
+    "provider_repository_id": "44",
+    "number": 7,
+    "base_sha": "cccccccccccccccccccccccccccccccccccccccc",
+    "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "binding": {
+    "tenant_id": "org_01JXAMPLEHUBTENANT",
+    "id": "chat.upload.fixture",
+    "source_url": "https://hub.example.test/v1/agent-chats/chat_fixture_0001",
+    "captured_at": "2026-12-07T11:00:00.000Z"
+  },
+  "request": {
+    "schema_version": "ocean.agent-chat.v2",
+    "pull_request": {
+      "repository": "ocean/test",
+      "repository_id": "44",
+      "number": 7,
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "origin": "capture_session",
+    "agent": "claude-code",
+    "session_id": "claude-5e6f7a8b9c",
+    "redaction": "capture.redact",
+    "redactions": 1,
+    "turns": [
+      {
+        "role": "user",
+        "at": "2026-12-07T10:00:00.000Z",
+        "text": "Cap every refund at the captured amount. The staging key is API_KEY=[redacted]."
+      },
+      {
+        "role": "assistant",
+        "at": "2026-12-07T10:02:00.000Z",
+        "text": "I will cap refunds at the captured amount and add a test for a refund above it."
+      },
+      {
+        "role": "user",
+        "at": null,
+        "text": "Also refuse a refund on a cancelled payment."
+      }
+    ]
+  },
+  "stored": {
+    "schema_version": "ocean.agent-chat.v2",
+    "chat_id": "chat_fixture_0001",
+    "pull_request": {
+      "repository": "ocean/test",
+      "repository_id": "44",
+      "number": 7,
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "origin": "capture_session",
+    "agent": "claude-code",
+    "session_id": "claude-5e6f7a8b9c",
+    "redaction": "capture.redact",
+    "redactions": 1,
+    "turns": [
+      {
+        "role": "user",
+        "at": "2026-12-07T10:00:00.000Z",
+        "text": "Cap every refund at the captured amount. The staging key is API_KEY=[redacted]."
+      },
+      {
+        "role": "assistant",
+        "at": "2026-12-07T10:02:00.000Z",
+        "text": "I will cap refunds at the captured amount and add a test for a refund above it."
+      },
+      {
+        "role": "user",
+        "at": null,
+        "text": "Also refuse a refund on a cancelled payment."
+      }
+    ],
+    "uploader": {
+      "issuer": "https://auth.example.test/",
+      "subject": "user_01JXAMPLE0UPLOADER",
+      "tenant_id": "org_01JXAMPLEHUBTENANT"
+    },
+    "uploaded_at": "2026-12-07T10:30:00.000Z"
+  },
+  "record": {
+    "schema_version": "ocean.supplemental-intent.v1",
+    "subject": {
+      "tenant_id": "ten_0000000000P81P51SVJMC880XE",
+      "repository": "ocean/test",
+      "provider_repository_id": "44",
+      "number": 7,
+      "base_sha": "cccccccccccccccccccccccccccccccccccccccc",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "captured_at": "2026-12-07T11:00:00.000Z",
+    "source": {
+      "id": "chat.upload.fixture",
+      "kind": "agent_chat",
+      "source_url": "https://hub.example.test/v1/agent-chats/chat_fixture_0001",
+      "author_id": "user_01JXAMPLE0UPLOADER",
+      "revision": "upload:chat_fixture_0001",
+      "text": "Agent chat: declared, not authenticated; uploaded by a signed-in user (user_01JXAMPLE0UPLOADER).\nOrigin: capture_session · agent claude-code · session claude-5e6f7a8b9c · uploaded for ocean/test#7 at aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n\n[request · uploader user_01JXAMPLE0UPLOADER 2026-12-07T10:00:00.000Z]\n  Cap every refund at the captured amount. The staging key is API_KEY=[redacted].\n\n[reply · agent claude-code 2026-12-07T10:02:00.000Z]\n  I will cap refunds at the captured amount and add a test for a refund above it.\n\n[request · uploader user_01JXAMPLE0UPLOADER]\n  Also refuse a refund on a cancelled payment.\n",
+      "source_bytes": 629,
+      "source_version": "sha256:a97d364f30cbf19d9fbe1f635cb990725f71ab33ddf3d8e19105c203e9b20bde",
+      "retained_digest": "sha256:a97d364f30cbf19d9fbe1f635cb990725f71ab33ddf3d8e19105c203e9b20bde",
+      "status": "available",
+      "authority": "declared",
+      "confirmation_state": "unconfirmed"
+    },
+    "consent": {
+      "subject_digest": "sha256:e9c4238888d2329f4a1b9de12bb079f422fa0f50d88d538cbf8847b1b9524b37",
+      "source_version": "sha256:a97d364f30cbf19d9fbe1f635cb990725f71ab33ddf3d8e19105c203e9b20bde",
+      "granted_by": "https://auth.example.test/#user_01JXAMPLE0UPLOADER",
+      "granted_at": "2026-12-07T10:30:00.000Z"
+    },
+    "intent_digest": "sha256:768e819307b75bb21a7324267c7c7b5fd3cb84f8c7980ed64922084b312faa32",
+    "content_digest": "sha256:7d08bd0319cf3850f4f4c3753b4770c6945d6846503f72c2b2c096e67bbf325d"
+  }
+}
