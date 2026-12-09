@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -51,6 +51,13 @@ export function commitAll(cwd: string, message: string, seconds: number): string
 
 export const MONEY_JS = ["export function refund(amount) {", "  return Math.floor(amount);", "}", "", "export function charge(amount) {", "  return amount;", "}", ""].join("\n");
 
+export interface RunOptions {
+  /** Added to (or, with undefined, removed from) the environment the CLI runs with. */
+  env?: Record<string, string | undefined>;
+  /** What the CLI reads on stdin. */
+  input?: string;
+}
+
 export interface TestRepo {
   /** The repository: no remote, one commit on `main` made before any fixture chat. */
   readonly root: string;
@@ -59,7 +66,9 @@ export interface TestRepo {
   readonly claudeHome: string;
   readonly codexHome: string;
   /** Runs the CLI inside the repository (or `cwd`) and returns what it printed and its exit code. */
-  run(args: string[], cwd?: string): { stdout: string; stderr: string; status: number };
+  run(args: string[], cwd?: string, options?: RunOptions): { stdout: string; stderr: string; status: number };
+  /** Like `run`, without blocking this process, so a test server in it can answer the CLI. */
+  runAsync(args: string[], options?: RunOptions): Promise<{ stdout: string; stderr: string; status: number }>;
   /** Runs the CLI with --json and parses the output. */
   json<T>(args: string[]): T;
 }
@@ -78,20 +87,36 @@ export function createTestRepo(t: TestContext): TestRepo {
   writeRepoFile(root, "README.md", "# project\n");
   commitAll(root, "base", -3600);
 
-  const run = (args: string[], cwd = root): { stdout: string; stderr: string; status: number } => {
-    const result = spawnSync(process.execPath, [CLI, ...args], {
-      cwd,
-      encoding: "utf8",
-      env: { ...process.env, HOME: home, USERPROFILE: home, CAPTURE_CLAUDE_HOME: claudeHome, CAPTURE_CODEX_HOME: codexHome },
-    });
+  const environment = (extra: RunOptions["env"] = {}): NodeJS.ProcessEnv => {
+    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home, CAPTURE_CLAUDE_HOME: claudeHome, CAPTURE_CODEX_HOME: codexHome };
+    for (const [name, value] of Object.entries(extra)) {
+      if (value === undefined) delete env[name];
+      else env[name] = value;
+    }
+    return env;
+  };
+  const run = (args: string[], cwd = root, options: RunOptions = {}): { stdout: string; stderr: string; status: number } => {
+    const result = spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: "utf8", env: environment(options.env), input: options.input ?? "" });
     return { stdout: result.stdout, stderr: result.stderr, status: result.status ?? -1 };
   };
+  const runAsync = (args: string[], options: RunOptions = {}): Promise<{ stdout: string; stderr: string; status: number }> =>
+    new Promise((resolvePromise, reject) => {
+      const child = spawn(process.execPath, [CLI, ...args], { cwd: root, env: environment(options.env), stdio: ["pipe", "pipe", "pipe"] });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+      child.on("error", reject);
+      child.on("close", (code) => resolvePromise({ stdout, stderr, status: code ?? -1 }));
+      child.stdin.end(options.input ?? "");
+    });
   return {
     root,
     home,
     claudeHome,
     codexHome,
     run,
+    runAsync,
     json<T>(args: string[]): T {
       const result = run([...args, "--json"]);
       try {

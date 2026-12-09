@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
+import { createInterface } from "node:readline";
 import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -8,9 +9,10 @@ import { parseArgs } from "node:util";
 import { ADAPTERS, adapterById } from "./adapters/index.ts";
 import { capture, DEFAULT_GRACE_MINUTES, DEFAULT_SINCE_DAYS, type CaptureReport } from "./capture.ts";
 import { EXIT_NOTHING_FOUND, EXIT_OK, EXIT_USAGE, CaptureError } from "./errors.ts";
-import { openRepo, relativeTo, type Repo } from "./git.ts";
+import { openRepo, relativeTo, tryGit, type Repo } from "./git.ts";
 import { hookStatus, installHook, removeHook } from "./hook.ts";
 import { LINK_TEXT, search, why, type WhyChat, type WhyResult } from "./query.ts";
+import { githubRepository, runGh, share } from "./share.ts";
 import { Store, type StoredEvent, type StoredSession } from "./store.ts";
 
 // Reading compressed Codex sessions uses a Node feature that prints an "experimental" warning on some versions.
@@ -28,6 +30,7 @@ Commands:
   list                     Every stored chat, newest first
   hook install|remove      Capture after every commit / stop doing that
   status                   Where the store is, what is in it, where chats are looked for
+  share <id> --pr <n>      Send one chat to your Ocean hub for the review of a pull request (asks first)
 
 Options:
   --json                   Machine-readable output
@@ -41,11 +44,19 @@ Options:
   --limit <n>              search, why, list: how many results (default 10)
   --full                   show: do not shorten long events
   --quiet                  capture: print nothing unless something is wrong
+  --pr <n>                 share: the pull request the chat belongs to
+  --github-repo <o/name>   share: its GitHub repository (default: from the origin remote)
+  --dry-run                share: print what would be sent, and send nothing (with --json: only the body)
+  --hub <origin>           share: your Ocean hub, e.g. https://hub.example.com (or CAPTURE_HUB)
+  -y, --yes                share: send without asking
   -h, --help               Show this help
   -v, --version            Show the version
 
-Exit codes: 0 done, 1 nothing found, 2 wrong usage, 3 not a git repository or git failed, 4 store missing or unreadable.
-Nothing is sent anywhere: Capture makes no network calls.
+Exit codes: 0 done, 1 nothing found, 2 wrong usage, 3 not a git repository, or git or gh failed, 4 store missing or
+unreadable, 5 share: sign-in or the hub failed, 6 share: not sent (declined, refused, or not fit to send).
+No network: only \`capture share\` uses the network, and only when you run it. It signs in with
+CAPTURE_AUTH_CLIENT_ID, CAPTURE_AUTH_DEVICE_URL and CAPTURE_AUTH_TOKEN_URL, and what it sends is private to
+Ocean review, never posted on the pull request.
 `;
 
 function usage(message: string, hint = "Run `capture --help` to see the commands."): CaptureError {
@@ -171,7 +182,19 @@ function parseTarget(repo: Repo, cwd: string, target: string): { file: string; l
   return { file: relative, line };
 }
 
-function run(argv: readonly string[]): number {
+/** Asks on stderr and reads one line of stdin, a terminal or a pipe. Only "y" or "yes" is a yes; end of input is a no. */
+async function askOnStdin(question: string): Promise<boolean> {
+  process.stderr.write(question);
+  const lines = createInterface({ input: process.stdin, terminal: false });
+  const answer = await new Promise<string>((resolveAnswer) => {
+    lines.once("line", resolveAnswer);
+    lines.once("close", () => resolveAnswer(""));
+  });
+  lines.close();
+  return /^\s*y(?:es)?\s*$/i.test(answer);
+}
+
+function run(argv: readonly string[]): number | Promise<number> {
   let parsed;
   try {
     parsed = parseArgs({
@@ -190,6 +213,11 @@ function run(argv: readonly string[]): number {
         limit: { type: "string" },
         full: { type: "boolean", default: false },
         quiet: { type: "boolean", default: false },
+        pr: { type: "string" },
+        "github-repo": { type: "string" },
+        "dry-run": { type: "boolean", default: false },
+        hub: { type: "string" },
+        yes: { type: "boolean", short: "y", default: false },
         help: { type: "boolean", short: "h", default: false },
         version: { type: "boolean", short: "v", default: false },
       },
@@ -363,14 +391,48 @@ function run(argv: readonly string[]): number {
       }
       return EXIT_OK;
     }
+    case "share": {
+      const [id, ...extra] = rest;
+      if (id === undefined || extra.length > 0) throw usage("share needs one chat id and --pr.", "Example: capture share claude-5e6f7a8b9c --pr 42 --dry-run");
+      if (values.pr === undefined || !/^[1-9][0-9]{0,15}$/.test(values.pr)) throw usage(`--pr must be a pull request number, got '${values.pr ?? ""}'.`, "Example: capture share claude-5e6f7a8b9c --pr 42");
+      const repo = openRepo(cwd);
+      const store = Store.locate(repo, values.store, process.env);
+      store.requireExisting();
+      const session = store.resolveSession(id);
+      const given = values["github-repo"];
+      if (given !== undefined && !/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(given)) throw usage(`--github-repo must be owner/name, got '${given}'.`);
+      const origin = tryGit(repo.root, ["remote", "get-url", "origin"]);
+      return share(
+        {
+          session,
+          repository: given ?? (origin === null ? null : githubRepository(origin)),
+          pr: Number(values.pr),
+          dryRun: values["dry-run"],
+          json: values.json,
+          yes: values.yes,
+          hub: values.hub,
+        },
+        {
+          gh: runGh,
+          fetch: globalThis.fetch,
+          sleep: (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms)),
+          now: () => Date.now(),
+          confirm: askOnStdin,
+          stdout: (text) => process.stdout.write(text),
+          stderr: (text) => process.stderr.write(text),
+          env: process.env,
+          home: homedir(),
+        },
+      );
+    }
     default:
       throw usage(`Unknown command '${command}'.`);
   }
 }
 
-function main(): void {
+async function main(): Promise<void> {
   try {
-    process.exitCode = run(process.argv.slice(2));
+    process.exitCode = await run(process.argv.slice(2));
   } catch (error: unknown) {
     if (error instanceof CaptureError) {
       process.stderr.write(`capture: ${error.message}\n${error.hint}\n`);
@@ -382,4 +444,4 @@ function main(): void {
   }
 }
 
-main();
+void main();

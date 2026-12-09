@@ -13,7 +13,7 @@ src/money.ts:2
 ```
 
 It needs git and Node, nothing else: no account, no server, no API key, no model, and no network
-call anywhere. The owner named it Capture on 28 Nov 2026 (an earlier draft called it Wake). The package is
+unless you run `capture share`, the one command that sends a chat anywhere, and only after it asks. The owner named it Capture on 28 Nov 2026 (an earlier draft called it Wake). The package is
 `ocean-capture`, and the command and the repository folder are both `capture`.
 
 ## Design (v0.1)
@@ -82,8 +82,10 @@ A file a chat edited that no commit carries yet is still reported by `why`, as a
 
 ### Privacy model
 
-- **Local by default.** The store is inside the repository, ignored by git, and Capture never opens a
-  network connection. Nothing leaves the laptop unless you copy the folder or remove the ignore line yourself.
+- **Local by default.** The store is inside the repository, ignored by git, and no command but
+  `capture share` opens a network connection (a test holds `show`, `list`, `search`, `why`, `status`,
+  `capture` and `hook` to that). Nothing leaves the laptop unless you run `capture share`, copy the folder, or
+  remove the ignore line yourself.
 - **Read-only on the agents.** Capture only reads the transcripts the agents already keep in your home
   folder. It never edits them and changes no agent setting.
 - **Redaction before writing.** Every string passes through the redactor at the one place that
@@ -130,6 +132,7 @@ capture show claude-5e6f7a8b9c 6-11   # read events 6 to 11 of a stored chat
 capture list                    # every stored chat
 capture hook install            # capture after every commit; `capture hook remove` undoes it
 capture status                  # where the store is, what is in it, where it looks for chats
+capture share claude-5e6f7a8b9c --pr 42 --dry-run   # what sharing this chat with pull request 42 would send
 ```
 
 | Option | Meaning |
@@ -143,9 +146,53 @@ capture status                  # where the store is, what is in it, where it lo
 | `--grace <minutes>` | `capture`: how long after a chat's last event a commit can still be its (default 60) |
 | `--limit <n>` | `search`, `why`, `list`: how many results (default 10) |
 | `--full` | `show`: do not shorten long events |
+| `--pr <n>` | `share`: the pull request the chat belongs to (required) |
+| `--github-repo <owner/name>` | `share`: the pull request's GitHub repository (default: from the `origin` remote) |
+| `--dry-run` | `share`: print what would be sent and send nothing; with `--json`, only the body |
+| `--hub <origin>` | `share`: your Ocean hub's origin, such as `https://hub.example.com` (also `CAPTURE_HUB`) |
+| `-y`, `--yes` | `share`: send without asking |
 
 Exit codes: `0` done, `1` nothing found (no chat explains the line, no search hit), `2` wrong usage,
-`3` not a git repository or git failed, `4` the store is missing or unreadable. Every error says what to do next.
+`3` not a git repository, or git or gh failed, `4` the store is missing or unreadable, `5` `share`: sign-in or the
+hub failed (unreachable, sign-in declined or expired, 401, 403, 5xx), `6` `share`: not sent (you said no, the hub
+refused the chat with 400 or 413, the chat has no request, or a secret pattern still matched after redaction).
+Every error says what to do next.
+
+## Sharing a chat with an Ocean review
+
+`capture share <id> --pr <n>` sends one stored chat to your team's Ocean hub, so the review of that pull request
+can read why the change was made (ADR-0021 in ocean-platform). It is the only command that uses the network.
+
+- **What is sent.** The chat's requests and the agent's replies, in order, with their times: no thinking, tool
+  calls, tool output or harness text. Also the pull request (repository, its GitHub id, number and head commit,
+  which `gh` looks up), the agent, the chat id and how many pieces were blanked. The body is the
+  `ocean.agent-chat.v2` upload body; `--dry-run --json` prints exactly it and sends nothing.
+- **Where it goes.** To `POST <hub>/v1/agent-chats`, as you: Capture signs you in with the device-code flow
+  (you open a link and enter a code). It is private to Ocean review on your hub, kept for 180 days, and never
+  posted on the pull request. Only you can delete it.
+- **Redacted again first.** Before printing or sending, every turn passes a stricter redactor than the store's
+  (a credential-named word followed by `=` or `:` loses its value anywhere), then a second, separate check.
+  If anything still looks like a secret, nothing is printed or sent. Pattern redaction is still a net, not a
+  guarantee: read the `--dry-run` output first.
+- **Size.** The hub takes at most 256 KiB of chat text. A longer chat keeps its earliest turns that fit, and
+  Capture says so. A chat with no request from you is not shared.
+- **It asks.** Without `--yes` it shows the pull request, the number of turns and redactions and the hub, and
+  sends only after you answer `y`.
+
+Settings, from the environment (your hub's operator gives the values; there are no defaults):
+
+| Variable | What |
+| --- | --- |
+| `CAPTURE_HUB` | The hub's origin, unless `--hub` is given |
+| `CAPTURE_AUTH_CLIENT_ID` | The sign-in client id for Capture |
+| `CAPTURE_AUTH_DEVICE_URL` | The device authorization endpoint (RFC 8628) |
+| `CAPTURE_AUTH_TOKEN_URL` | The token endpoint |
+
+The sign-in asks for the scope `ocean:agent-chat:write`, which the hub requires to accept a chat; if your
+account lacks it, the hub answers 403 and Capture says to ask your Ocean admin for it.
+Every address must be https (plain http only for `localhost` or `127.0.0.1`). It also needs `gh`, signed in to
+GitHub. Not yet: the sign-in is not remembered, so each share signs in again, and the token is held in memory
+only for that one upload.
 
 Where Capture looks for chats: Claude Code in `~/.claude/projects` (or `CLAUDE_CONFIG_DIR`), Codex CLI in
 `~/.codex/sessions` and `~/.codex/archived_sessions` (or `CODEX_HOME`). `CAPTURE_CLAUDE_HOME` and
