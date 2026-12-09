@@ -3,8 +3,9 @@ import { isAbsolute, resolve } from "node:path";
 
 import { ADAPTERS } from "./adapters/index.ts";
 import type { AgentAdapter, DiscoverOptions, RawChat, TranscriptRef } from "./adapters/types.ts";
-import { commitsBetween, relativeTo, type Repo } from "./git.ts";
+import { commitsBetween, relativeTo, tips, type Repo } from "./git.ts";
 import { commandReadsEnvFile, createRedactor, isEnvFile } from "./redact.ts";
+import { SHELL_TOOLS, shellWrites } from "./shell.ts";
 import {
   FORMAT,
   indexSession,
@@ -74,7 +75,7 @@ function belongs(chat: RawChat, repo: Repo): boolean {
   return false;
 }
 
-function requestAt(requests: readonly StoredRequest[], event: number): number | null {
+export function requestAt(requests: readonly StoredRequest[], event: number): number | null {
   return requests.findLast((request) => request.event <= event)?.n ?? null;
 }
 
@@ -200,18 +201,45 @@ function addedLines(text: string): string[] {
   return lines;
 }
 
+/** A stored, repository-relative path and a path as a shell command wrote it (relative to its folder, or absolute). */
+function sameWritten(stored: string, written: string): boolean {
+  const path = written.replaceAll("\\", "/");
+  return path === stored || path.endsWith(`/${stored}`) || stored.endsWith(`/${path}`);
+}
+
+/** One file a chat changed in one event, with the lines the event says it added (empty when it does not say). */
+export interface ChatEdit {
+  at: number;
+  event: number;
+  path: string;
+  added: string[];
+}
+
+/** Every edit of a stored chat, in order. */
+export function chatEdits(session: StoredSession): ChatEdit[] {
+  const edits: ChatEdit[] = [];
+  for (const event of session.events) {
+    if (event.at === null) continue;
+    // A shell command's text is the command, not a diff: the lines it wrote are in its heredocs and echoes.
+    const patched = addedLines(event.text);
+    const writes = event.tool !== undefined && SHELL_TOOLS.has(event.tool) ? shellWrites(event.text) : [];
+    for (const file of event.files ?? []) {
+      if (file.how !== "edit") continue;
+      // Each file gets only the lines written to it, plus any patch lines the event carries.
+      const own = writes.find((write) => sameWritten(file.path, write.path));
+      edits.push({ at: Date.parse(event.at), event: event.n, path: file.path, added: own === undefined ? patched : [...patched, ...own.added] });
+    }
+  }
+  return edits;
+}
+
 /** Finds the commits a stored chat explains. Git says what happened; the chat only has to be tied to it. */
 export function linkCommits(session: StoredSession, repo: Repo, graceMs: number): StoredCommit[] {
   if (session.startedAt === null || session.endedAt === null) return [];
   // A chat explains nothing that was committed before its first request.
   const start = Date.parse(session.requests[0]?.at ?? session.startedAt);
   const end = Date.parse(session.endedAt);
-  const edits: { at: number; event: number; path: string; added: string[] }[] = [];
-  for (const event of session.events) {
-    if (event.at === null) continue;
-    const added = addedLines(event.text);
-    for (const file of event.files ?? []) if (file.how === "edit") edits.push({ at: Date.parse(event.at), event: event.n, path: file.path, added });
-  }
+  const edits = chatEdits(session);
   const linked: StoredCommit[] = [];
   for (const commit of commitsBetween(repo.root, start - 2_000, end + graceMs)) {
     // A commit's time is in whole seconds; an event a fraction of a second "after" it may have come before.
@@ -356,6 +384,8 @@ export function capture(repo: Repo, store: Store, options: CaptureOptions): Capt
       });
     }
   }
+  // Lets `why` tell a commit made after this capture from one no chat explains.
+  index.tips = tips(repo);
   store.writeIndex(index);
   store.writeCache(cache);
   report.totalChats = Object.keys(index.sessions).length;

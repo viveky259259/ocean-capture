@@ -75,7 +75,7 @@ test("capture then why: a line is traced to its commit, chat and request, in a r
   const text = repo.run(["why", "src/money.js:2"]);
   assert.equal(text.status, 0);
   assert.match(text.stdout, new RegExp(`commit ${claudeCommit.slice(0, 7)} .*"round refunds to the nearest paise"`));
-  assert.match(text.stdout, new RegExp(`chat ${CLAUDE} \\(Claude Code\\), request 1, link: the chat ran this commit`));
+  assert.match(text.stdout, new RegExp(`chat ${CLAUDE} \\(Claude Code\\), request 1 \\(wrote this line\\), link: the chat ran this commit`));
   assert.match(text.stdout, /asked: "refunds should round to the nearest paise, not truncate"/);
   assert.match(text.stdout, new RegExp(`read:  capture show ${CLAUDE} \\d+-\\d+`));
 
@@ -124,8 +124,10 @@ test("why follows a line that later commits moved, and a file that was renamed",
   assert.equal(moved.commits[0]?.path, "src/money.js");
   assert.equal(moved.commits[0]?.chats[0]?.id, CLAUDE);
 
+  assert.match(repo.run(["why", "src/payments.js:1"]).stdout, /not seen by the last `capture`/);
+  repo.run(["capture"]);
   const added = repo.run(["why", "src/payments.js:1"]);
-  assert.equal(added.status, 1, "a line no chat wrote is reported as unexplained");
+  assert.equal(added.status, 1, "a line no chat wrote is reported as unexplained once the store has seen its commit");
   assert.match(added.stdout, new RegExp(`commit ${header.slice(0, 7)}`));
   assert.match(added.stdout, /no stored chat explains this commit/);
 });
@@ -339,6 +341,127 @@ test("hook install keeps an existing hook, captures after a commit, and remove r
   repo.run(["hook", "install"]);
   repo.run(["hook", "remove"]);
   assert.equal(existsSync(hook), false);
+});
+
+test("a commit made after the last capture is reported as not linked yet, not as unexplained", (t) => {
+  const repo = createTestRepo(t);
+  new ClaudeChat(CLAUDE_ID, repo.root)
+    .user(10, "refunds should round to the nearest paise, not truncate")
+    .tool(15, "Edit", { file_path: join(repo.root, "src/money.js"), old_string: "Math.floor(amount)", new_string: "Math.round(amount)" }, "The file has been updated.")
+    .write(repo.claudeHome);
+  writeRepoFile(repo.root, "src/money.js", ROUNDED);
+  repo.run(["capture"]);
+  // The person commits by hand after capturing, with no hook installed.
+  const sha = commitAll(repo.root, "round refunds", 200);
+
+  const stale = repo.json<WhyResult>(["why", "src/money.js:2"]);
+  assert.equal(stale.commits[0]?.sha, sha);
+  assert.deepEqual(stale.commits[0]?.chats, []);
+  assert.equal(stale.commits[0]?.afterCapture, true);
+  assert.equal(stale.afterCapture, true);
+  const text = repo.run(["why", "src/money.js:2"]).stdout;
+  assert.match(text, /not seen by the last `capture` \(committed or fetched since\), so no chat is linked to it yet/);
+  assert.match(text, /If an agent chat made it, run `capture` to link it/);
+  assert.match(text, /`capture hook install` does that after every commit/);
+  assert.doesNotMatch(text, /No stored chat explains this/);
+
+  // A commit the last capture had already seen, that no chat explains, is still "unexplained".
+  const base = repo.json<WhyResult>(["why", "README.md:1"]);
+  assert.equal(base.afterCapture, false);
+  assert.match(repo.run(["why", "README.md:1"]).stdout, /no stored chat explains this commit[\s\S]*No stored chat explains this\. If an agent wrote it/);
+
+  repo.run(["capture"]);
+  const linked = repo.json<WhyResult>(["why", "src/money.js:2"]);
+  assert.deepEqual(linked.commits[0]?.chats.map((chat) => [chat.id, chat.link]), [[CLAUDE, "files"]]);
+  assert.equal(linked.afterCapture, false);
+
+  repo.run(["hook", "install"]);
+  writeRepoFile(repo.root, "README.md", "# project\n\nMore.\n");
+  // Committed without running the hook (plain git with the fixture env would run it; this one skips hooks).
+  git(repo.root, "add", "-A");
+  git(repo.root, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "more");
+  assert.doesNotMatch(repo.run(["why", "README.md:3"]).stdout, /capture hook install/, "no advice to install a hook that is installed");
+});
+
+test("files written by shell commands tie a hand-made commit to the chat that wrote them, by the lines written", (t) => {
+  const repo = createTestRepo(t);
+  const config = ["name: calc", "dependencies:", "  integration_test:", "    sdk: flutter", ""].join("\n");
+  new ClaudeChat(CLAUDE_ID, repo.root)
+    .user(10, "add integration tests")
+    .tool(15, "Bash", { command: "cat > config.yaml <<'EOF'\nname: calc\ndependencies:\nEOF" }, "")
+    .user(20, "and the flutter sdk")
+    .tool(25, "Bash", { command: "printf '  integration_test:\\n    sdk: flutter\\n' >> config.yaml && flutter pub get" }, "Got dependencies!")
+    .write(repo.claudeHome);
+  // Another chat wrote the same file at the same time, with lines that were not committed.
+  new CodexChat(CODEX_ID, repo.root)
+    .user(12, "sketch a config")
+    .shell(18, "echo 'name: something-else' > config.yaml", "")
+    .write(repo.codexHome);
+  writeRepoFile(repo.root, "config.yaml", config);
+  const sha = commitAll(repo.root, "add integration tests", 200);
+  repo.run(["capture"]);
+
+  const result = repo.json<WhyResult>(["why", "config.yaml:4"]);
+  assert.equal(result.commits[0]?.sha, sha);
+  assert.deepEqual(
+    result.commits[0]?.chats.map((chat) => [chat.id, chat.link, chat.request?.text]),
+    [[CLAUDE, "files", "and the flutter sdk"]],
+    "the chat whose written lines the commit carries, not the other one that wrote the file",
+  );
+  assert.deepEqual(result.commits[0]?.chats[0]?.earlier.map((request) => request.n), [1], "the earlier request that wrote the file is shown too");
+
+  const first = repo.json<WhyResult>(["why", "config.yaml:1"]);
+  assert.deepEqual(
+    first.commits[0]?.chats.map((chat) => [chat.request?.n, chat.wroteLine, chat.earlier.map((request) => request.n)]),
+    [[1, true, [2]]],
+    "a line names the request that wrote it, not the commit's last request",
+  );
+  assert.match(repo.run(["why", "config.yaml:1"]).stdout, /request 1 \(wrote this line\)[\s\S]*later, request 2: "and the flutter sdk"/);
+
+  const session = repo.json<{ requests: { n: number; edited: string[] }[] }>(["show", CLAUDE]);
+  assert.deepEqual(
+    session.requests.map((request) => [request.n, request.edited]),
+    [
+      [1, ["config.yaml"]],
+      [2, ["config.yaml"]],
+    ],
+  );
+});
+
+test("one commit carrying two requests' edits: each line names the request that wrote it", (t) => {
+  const repo = createTestRepo(t);
+  new ClaudeChat(CLAUDE_ID, repo.root)
+    .user(10, "refunds should round to the nearest paise, not truncate")
+    .tool(15, "Edit", { file_path: join(repo.root, "src/money.js"), old_string: "Math.floor(amount)", new_string: "Math.round(amount)" }, "The file has been updated.")
+    .user(20, "and retry the charge")
+    .tool(25, "Edit", { file_path: join(repo.root, "src/money.js"), old_string: "  return amount;", new_string: "  return retry(amount);" }, "The file has been updated.")
+    .write(repo.claudeHome);
+  writeRepoFile(repo.root, "src/money.js", ROUNDED.replace("  return amount;", "  return retry(amount);"));
+  commitAll(repo.root, "round refunds and retry charges", 200);
+  repo.run(["capture"]);
+
+  const refund = repo.json<WhyResult>(["why", "src/money.js:2"]).commits[0]?.chats[0];
+  assert.deepEqual([refund?.request?.n, refund?.wroteLine, refund?.earlier.map((request) => request.n)], [1, true, [2]]);
+  const charge = repo.json<WhyResult>(["why", "src/money.js:6"]).commits[0]?.chats[0];
+  assert.deepEqual([charge?.request?.n, charge?.wroteLine, charge?.earlier.map((request) => request.n)], [2, true, [1]]);
+  // A line no edit wrote (it was in the file before) keeps the commit's request.
+  const unchanged = repo.json<WhyResult>(["why", "src/money.js"]).commits[0]?.chats[0];
+  assert.deepEqual([unchanged?.request?.n, unchanged?.wroteLine], [2, false], "a whole-file question has no line to match");
+});
+
+test("a short piece another request added does not take the line from the request that wrote it", (t) => {
+  const repo = createTestRepo(t);
+  new ClaudeChat(CLAUDE_ID, repo.root)
+    .user(10, "retry the charge")
+    .tool(15, "Edit", { file_path: join(repo.root, "src/money.js"), old_string: "  return amount;", new_string: "  return retry(amount);" }, "The file has been updated.")
+    .user(20, "rename floor in refund")
+    .tool(25, "Edit", { file_path: join(repo.root, "src/money.js"), old_string: "floor", new_string: "retry" }, "The file has been updated.")
+    .write(repo.claudeHome);
+  writeRepoFile(repo.root, "src/money.js", MONEY_JS.replace("  return amount;", "  return retry(amount);").replace("floor", "retry"));
+  commitAll(repo.root, "retry", 200);
+  repo.run(["capture"]);
+  const charge = repo.json<WhyResult>(["why", "src/money.js:6"]).commits[0]?.chats[0];
+  assert.deepEqual([charge?.request?.n, charge?.wroteLine], [1, true], "\"retry\" alone is too short to claim the line");
 });
 
 test("errors say what to do, with the documented exit codes", (t) => {

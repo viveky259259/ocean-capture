@@ -2,6 +2,7 @@ import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } fr
 import { join } from "node:path";
 import * as zlib from "node:zlib";
 
+import { SHELL_TOOLS, shellWrites } from "../shell.ts";
 import {
   blockText,
   isInjected,
@@ -224,6 +225,9 @@ export const codex: AgentAdapter = {
           const raw = str(payload["input"]) ?? str(payload["arguments"]) ?? JSON.stringify(payload["action"] ?? {});
           const body = payload["type"] === "custom_tool_call" ? raw : callText(raw);
           const files = patchFiles(body);
+          if (payload["type"] !== "custom_tool_call" && SHELL_TOOLS.has(name)) {
+            for (const write of shellWrites(body)) if (!files.some((file) => file.path === write.path)) files.push({ path: write.path, how: "edit" });
+          }
           const e = withCall({ ...event("tool", body), tool: name });
           chat.events.push(files.length > 0 ? { ...e, files } : e);
           break;

@@ -1,6 +1,7 @@
 import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 
+import { shellWrites } from "../shell.ts";
 import {
   blockText,
   isInjected,
@@ -71,6 +72,8 @@ function toolCall(name: string, input: Record<string, unknown>): Pick<RawEvent, 
   let text: string;
   if (name === "Bash") {
     text = str(input["command"]) ?? "";
+    // A file the command writes counts as edited, like one the edit tool changed.
+    for (const write of shellWrites(text)) files.push({ path: write.path, how: "edit" });
   } else if (name === "Edit" && path !== undefined) {
     text = `${path}\n${diffLines("-", input["old_string"])}${diffLines("+", input["new_string"])}`;
   } else if (name === "MultiEdit" && path !== undefined && Array.isArray(input["edits"])) {
