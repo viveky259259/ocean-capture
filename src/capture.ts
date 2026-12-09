@@ -3,8 +3,9 @@ import { isAbsolute, resolve } from "node:path";
 
 import { ADAPTERS } from "./adapters/index.ts";
 import type { AgentAdapter, DiscoverOptions, RawChat, TranscriptRef } from "./adapters/types.ts";
-import { commitsBetween, relativeTo, type Repo } from "./git.ts";
+import { commitsBetween, relativeTo, tips, type Repo } from "./git.ts";
 import { commandReadsEnvFile, createRedactor, isEnvFile } from "./redact.ts";
+import { SHELL_TOOLS, shellWrites } from "./shell.ts";
 import {
   FORMAT,
   indexSession,
@@ -209,7 +210,8 @@ export function linkCommits(session: StoredSession, repo: Repo, graceMs: number)
   const edits: { at: number; event: number; path: string; added: string[] }[] = [];
   for (const event of session.events) {
     if (event.at === null) continue;
-    const added = addedLines(event.text);
+    // A shell command's text is the command, not a diff: the lines it wrote are in its heredocs and echoes.
+    const added = event.tool !== undefined && SHELL_TOOLS.has(event.tool) ? shellWrites(event.text).flatMap((write) => write.added) : addedLines(event.text);
     for (const file of event.files ?? []) if (file.how === "edit") edits.push({ at: Date.parse(event.at), event: event.n, path: file.path, added });
   }
   const linked: StoredCommit[] = [];
@@ -356,6 +358,8 @@ export function capture(repo: Repo, store: Store, options: CaptureOptions): Capt
       });
     }
   }
+  // Lets `why` tell a commit made after this capture from one no chat explains.
+  index.tips = tips(repo);
   store.writeIndex(index);
   store.writeCache(cache);
   report.totalChats = Object.keys(index.sessions).length;

@@ -74,11 +74,18 @@ weaker link when a stronger one exists for the same commit:
 
 1. `commit-output`: the chat ran `git commit` and its output printed this commit's id.
 2. `files`: the commit was made between the chat's start and 60 minutes after its last event
-   (`--grace`), and it changes a file the chat edited with its edit tool before that commit.
+   (`--grace`), and it changes a file the chat edited before that commit: with its edit tool, or with a
+   shell command whose text names the file (`>`, `>>`, `tee`, `sed -i`, `perl -i`, `cp`, `mv`, `rm`,
+   `touch`, `git mv`, `git rm`). When the edit says what it added (an edit's new text, a heredoc, an
+   `echo`), the commit must carry one of those lines, so a second chat that wrote the same file is not named.
 3. `time`: the commit was made while the chat was running, and nothing else ties them. Weak: with
    two agents in one repository this can name the wrong chat.
 
 A file a chat edited that no commit carries yet is still reported by `why`, as an uncommitted edit.
+
+Each `capture` records the commits every branch points at. When `why` reaches a commit made after that,
+it says so ("made after the last `capture`") instead of calling the line unexplained: run `capture`
+again, or `capture hook install` so it runs after every commit.
 
 ### Privacy model
 

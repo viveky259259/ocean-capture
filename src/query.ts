@@ -1,4 +1,4 @@
-import { blameLine, fileHistory, type CommitInfo, type Repo } from "./git.ts";
+import { blameLine, fileHistory, newerThan, type CommitInfo, type Repo } from "./git.ts";
 import type { Index, LinkHow, Store, StoredEvent, StoredSession } from "./store.ts";
 
 const LINK_RANK: Record<LinkHow, number> = { "commit-output": 0, files: 1, time: 2 };
@@ -39,6 +39,8 @@ export interface WhyCommit {
   chats: WhyChat[];
   /** Chats that were only running at the time, beyond the few listed: a weak link that many chats can share. */
   moreRunning: number;
+  /** No chat is linked because the commit was made after the last `capture`: capturing again may link one. */
+  afterCapture: boolean;
 }
 
 export interface WhyResult {
@@ -51,6 +53,8 @@ export interface WhyResult {
   uncommitted: WhyChat[];
   /** True when at least one chat explains the file or line. */
   explained: boolean;
+  /** True when a listed commit has no chat because it was made after the last `capture`. */
+  afterCapture: boolean;
 }
 
 function requestOf(session: StoredSession, n: number | null): WhyRequest | null {
@@ -113,7 +117,9 @@ export function why(repo: Repo, store: Store, file: string, line: number | null,
       chats.push(chat);
       explainedBy.add(link.id);
     }
-    commits.push({ sha: commit.sha, at: new Date(commit.at).toISOString(), author: commit.author, subject: commit.subject, path, chats, moreRunning });
+    // Unknown (false) for a store written before tips were recorded.
+    const afterCapture = chats.length === 0 && index.tips !== undefined && newerThan(repo.root, commit.sha, index.tips);
+    commits.push({ sha: commit.sha, at: new Date(commit.at).toISOString(), author: commit.author, subject: commit.subject, path, chats, moreRunning, afterCapture });
   }
 
   const uncommitted: WhyChat[] = [];
@@ -129,7 +135,15 @@ export function why(repo: Repo, store: Store, file: string, line: number | null,
     }
   }
   uncommitted.sort((a, b) => (b.request?.at ?? "").localeCompare(a.request?.at ?? ""));
-  return { file, line, uncommittedLine, commits, uncommitted, explained: explainedBy.size > 0 || uncommitted.length > 0 };
+  return {
+    file,
+    line,
+    uncommittedLine,
+    commits,
+    uncommitted,
+    explained: explainedBy.size > 0 || uncommitted.length > 0,
+    afterCapture: commits.some((commit) => commit.afterCapture),
+  };
 }
 
 export interface SearchHit {

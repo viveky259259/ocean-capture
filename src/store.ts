@@ -94,6 +94,8 @@ export interface Index {
   commits: Record<string, { id: string; request: number | null; how: LinkHow }[]>;
   /** Repository-relative file to the chats that edited it with an edit tool. */
   touches: Record<string, { id: string; request: number | null; at: string | null; event: number }[]>;
+  /** Branch and HEAD commits when the store was last written; absent in stores from v0.1.0 and in a rebuilt index. */
+  tips?: string[];
 }
 
 export interface CacheEntry {

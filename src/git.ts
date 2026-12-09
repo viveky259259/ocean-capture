@@ -214,3 +214,22 @@ export function blameLine(root: string, path: string, line: number): BlameResult
   if (/^0+$/.test(sha)) return { commit: null, path: filename };
   return { commit: { sha, at: Number(field("committer-time")) * 1000, author: field("author"), subject: field("summary"), files: [] }, path: filename };
 }
+
+/** The commits every branch and every checkout's HEAD point at: what a capture has seen of the history. */
+export function tips(repo: Repo): string[] {
+  const found = new Set<string>();
+  for (const line of (tryGit(repo.root, ["for-each-ref", "--format=%(objectname)", "refs/heads"]) ?? "").split("\n")) if (line.trim().length > 0) found.add(line.trim());
+  for (const checkout of repo.checkouts) {
+    const head = tryGit(checkout, ["rev-parse", "--verify", "--quiet", "HEAD"])?.trim();
+    if (head !== undefined && head.length > 0) found.add(head);
+  }
+  return [...found].sort();
+}
+
+/** True when no commit in `known` has `sha` in its history: the commit was made after they were recorded. */
+export function newerThan(root: string, sha: string, known: readonly string[]): boolean {
+  if (known.length === 0) return true;
+  const output = tryGit(root, ["rev-list", "--max-count=1", sha, "--not", ...known]);
+  // A recorded tip that no longer exists (a deleted branch) makes rev-list fail; then nothing is claimed.
+  return output !== null && output.trim().length > 0;
+}

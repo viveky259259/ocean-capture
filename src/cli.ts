@@ -86,13 +86,14 @@ function chatLines(chat: WhyChat, indent: string, showLink: boolean): string[] {
   return lines;
 }
 
-function formatWhy(result: WhyResult): string {
+function formatWhy(result: WhyResult, hookInstalled: boolean): string {
   const lines = [result.line === null ? result.file : `${result.file}:${result.line}`];
   if (result.uncommittedLine) lines.push("  This line has changes that are not committed yet, so git cannot name a commit for it.");
   for (const commit of result.commits) {
     const renamed = commit.path !== result.file ? `  (then named ${commit.path})` : "";
     lines.push(`  commit ${commit.sha.slice(0, 7)}  ${commit.at.slice(0, 10)}  ${commit.author}  "${oneLine(commit.subject, 80)}"${renamed}`);
-    if (commit.chats.length === 0) lines.push("    no stored chat explains this commit");
+    if (commit.afterCapture) lines.push("    made after the last `capture`, so no chat has been linked to it yet");
+    else if (commit.chats.length === 0) lines.push("    no stored chat explains this commit");
     for (const chat of commit.chats) lines.push(...chatLines(chat, "    ", true));
     if (commit.moreRunning > 0) lines.push(`    ...and ${commit.moreRunning} more chats were running at the time`);
   }
@@ -101,7 +102,10 @@ function formatWhy(result: WhyResult): string {
     for (const chat of result.uncommitted) lines.push(...chatLines(chat, "    ", false));
   }
   if (result.commits.length === 0 && result.uncommitted.length === 0 && !result.uncommittedLine) lines.push("  git has no commit for this file yet.");
-  if (!result.explained) {
+  if (result.afterCapture) {
+    lines.push("", "Run `capture` to read the chats again and link commits made since, then ask again.");
+    if (!hookInstalled) lines.push("`capture hook install` does that after every commit.");
+  } else if (!result.explained) {
     lines.push("", "No stored chat explains this. If an agent wrote it, run `capture` and ask again;", "chats older than 30 days need `capture --since all`.");
   }
   return lines.join("\n");
@@ -249,7 +253,7 @@ function run(argv: readonly string[]): number {
         throw usage(`${file} does not exist in this repository, and git has no history for it.`, "Check the spelling; paths are relative to where you are.");
       }
       if (values.json) json(result);
-      else print(formatWhy(result));
+      else print(formatWhy(result, hookStatus(repo).installed));
       return result.explained ? EXIT_OK : EXIT_NOTHING_FOUND;
     }
     case "search": {
