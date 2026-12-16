@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { delimiter, dirname } from "node:path";
 import test from "node:test";
 
 import { CaptureError, EXIT_GIT, EXIT_NOT_SENT, EXIT_USAGE } from "../src/errors.ts";
@@ -34,7 +34,7 @@ const GOLDEN_EVENTS: Omit<StoredEvent, "n">[] = [
 ];
 
 function shareEnv(gh: { dir: string }): Record<string, string | undefined> {
-  return { PATH: `${gh.dir}:${process.env["PATH"] ?? ""}`, CAPTURE_HUB: undefined, CAPTURE_AUTH_CLIENT_ID: undefined, CAPTURE_AUTH_DEVICE_URL: undefined, CAPTURE_AUTH_TOKEN_URL: undefined };
+  return { PATH: `${gh.dir}${delimiter}${process.env["PATH"] ?? ""}`, CAPTURE_HUB: undefined, CAPTURE_AUTH_CLIENT_ID: undefined, CAPTURE_AUTH_DEVICE_URL: undefined, CAPTURE_AUTH_TOKEN_URL: undefined };
 }
 
 function session(events: Omit<StoredEvent, "n">[], agent = "claude-code"): Parameters<typeof buildShareBody>[0] {
@@ -275,4 +275,23 @@ test("share is listed in the help, with what it sends and where", (t) => {
   const help = repo.run(["--help"]);
   assert.match(help.stdout, /share <id> --pr <n>/);
   assert.match(help.stdout, /only `capture share` uses the network/i);
+});
+
+test("review cases (ocean-capture#1): a value led by punctuation or dressed as a marker is blanked; a real marker stays", () => {
+  const leaked = ["pwd=,letmein99", "password=;hunter2hunter2", "pwd=a,bcdef99", "pwd=[redacted-but-real-8f93]", `token: "[redacted-but-real-8f93]"`];
+  for (const text of leaked) {
+    const redactor = createShareRedactor(null);
+    const once = redactor.clean(text);
+    assert.doesNotMatch(once, /letmein99|hunter2hunter2|bcdef99|but-real-8f93/, `survived: ${once}`);
+    assert.equal(redactor.count, 1, text);
+    const again = createShareRedactor(null);
+    assert.equal(again.clean(once), once, `not stable: ${once}`);
+  }
+  for (const marker of ["API_KEY=[redacted]", "pwd=[redacted: credential]", `token: "[redacted: credential]"`, "password=[redacted], then"]) {
+    const redactor = createShareRedactor(null);
+    assert.equal(redactor.clean(marker), marker);
+    assert.equal(redactor.count, 0, marker);
+  }
+  // Mid-sentence, a trailing comma is punctuation, not part of the value (at a line start the stored pattern takes it too).
+  assert.equal(createShareRedactor(null).clean("then password=abc12, next"), "then password=[redacted: credential], next");
 });

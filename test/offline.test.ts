@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 
@@ -26,7 +26,7 @@ test("show, list, search, why, status and capture make no network or gh call; sh
   const networkLog = join(dirname(repo.root), "network.log");
   writeFileSync(networkLog, "");
   const env = {
-    PATH: `${gh.dir}:${process.env["PATH"] ?? ""}`,
+    PATH: `${gh.dir}${delimiter}${process.env["PATH"] ?? ""}`,
     NODE_OPTIONS: `--import=${PRELOAD}`,
     CAPTURE_TEST_NETWORK_LOG: networkLog,
     // A hub configured in the environment must not tempt any other command to use it.

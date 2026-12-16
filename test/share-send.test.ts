@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { delimiter, dirname } from "node:path";
 import test from "node:test";
 
 import { CaptureError, EXIT_HUB, EXIT_NOT_SENT, EXIT_OK, EXIT_USAGE } from "../src/errors.ts";
@@ -255,7 +255,7 @@ test("the command end to end: capture share signs in, sends, and prints the chat
   writeStoredSession(repo.root, "claude-5e6f7a8b9c", "claude-code", EVENTS);
   const gh = fakeGh(dirname(repo.root), "ocean/test", PR.repository_id, 7, PR.head_sha);
   const hub = await startFakeHub(t, { pending: 1 });
-  const env = { ...hub.env, PATH: `${gh.dir}:${process.env["PATH"] ?? ""}` };
+  const env = { ...hub.env, PATH: `${gh.dir}${delimiter}${process.env["PATH"] ?? ""}` };
   const args = ["share", "claude-5e6f7a8b9c", "--pr", "7", "--github-repo", "ocean/test"];
 
   const declined = await repo.runAsync(args, { env, input: "n\n" });
