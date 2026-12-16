@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { commandReadsEnvFile, createRedactor, isEnvFile } from "../src/redact.ts";
+import { commandReadsEnvFile, createRedactor, createShareRedactor, isEnvFile } from "../src/redact.ts";
+import { SECRET_LEAK_CASES } from "./fixtures/secret-leak-cases.ts";
 
 // Every "secret" here is made up and assembled from pieces, so the file itself holds nothing a scanner would flag.
 const FAKE = {
@@ -74,4 +75,99 @@ test("only a complete redaction marker is left alone; a value that merely starts
     assert.equal(redactor.clean(marker), marker);
     assert.equal(redactor.count, 0, marker);
   }
+});
+
+// Eleven shapes that passed every agent-chat redactor (independent review, 17 Dec 2026). Built from pieces so no
+// scanner mistakes them for keys.
+const AWS_ID = "AKIA" + "ABCDEFGHIJKLMNOP";
+const AWS_SECRET = "dq5RdHmY0I/m6rvvyHe2" + "pDHB19TYs+ZESUn3H33y";
+const WEBHOOK = "T04QX7RZ2M/B06LW9KD3P/" + "rwdhpSEymUI6tlXpysvBomqo";
+const AZURE_KEY = "zX4bGyYDkIll+uGKezGgyoQj9AkRS46p329G6eui" + "8qTnp==";
+// A git commit id is 40 hex characters, as long as an AWS secret key: it is never blanked alone.
+const SHA = "3f9a1c0e" + "b27d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d";
+
+test("every leak case is blanked before a chat is stored, once, and blanking again finds nothing more", () => {
+  for (const { text, secret } of SECRET_LEAK_CASES.slice(10)) {
+    const redactor = createRedactor(null);
+    const once = redactor.clean(text);
+    assert.ok(!once.includes(secret), `${secret} survived: ${once}`);
+    assert.equal(redactor.count, 1, text);
+    const again = createRedactor(null);
+    assert.equal(again.clean(once), once, `not stable: ${once}`);
+    assert.equal(again.count, 0);
+  }
+});
+
+test("the eleven shapes from the 17 Dec review are blanked in their other forms, stored and shared", () => {
+  const cases: [string, string][] = [
+    [`https://hooks.slack.com/workflows/${WEBHOOK}`, "https://hooks.slack.com/workflows/[redacted: slack webhook]"],
+    [`"SG.${"a".repeat(22)}.${"B".repeat(43)}"`, `"[redacted: sendgrid key]"`],
+    [`use ya29.${"a0Af".repeat(8)} as the token`, "use [redacted: google oauth token] as the token"],
+    [`aws_secret_access_key: ${AWS_SECRET}`, "aws_secret_access_key: [redacted: aws secret key]"],
+    [`AWS_SECRET ${AWS_SECRET}`, "AWS_SECRET [redacted: aws secret key]"],
+    [`secret key ${AWS_SECRET}`, "secret key [redacted: aws secret key]"],
+    [`${AWS_ID} ${AWS_SECRET}`, "[redacted: AWS access key] [redacted: aws secret key]"],
+    ["mysql -h db -u app -p'Sq1-pw' orders", "mysql -h db -u app -p'[redacted: password]' orders"],
+    ["mysqldump -pSq1pw orders", "mysqldump -p[redacted: password] orders"],
+    ["mysql --password=Sq1pw orders", "mysql --password=[redacted: password] orders"],
+    ["docker login --password Dk-pw registry.example.com", "docker login --password [redacted: password] registry.example.com"],
+    ["docker login -u ci -p=Dk-pw", "docker login -u ci -p=[redacted: password]"],
+    ["redis-cli auth=R3d1s-pw", "redis-cli auth=[redacted: credential]"],
+    ["the password is hunter2", "the password is [redacted: password]"],
+    ["Password is: hunter2", "Password is: [redacted: password]"],
+    ["our wifi password is c0ffee-shop", "our wifi password is [redacted: password]"],
+    [`stripe listen gave whsec_${"9f8e7d6c".repeat(4)}`, "stripe listen gave [redacted: stripe webhook secret]"],
+    [`AccountName=logs;AccountKey=${AZURE_KEY}`, "AccountName=logs;AccountKey=[redacted: azure account key]"],
+  ];
+  for (const make of [createRedactor, createShareRedactor]) {
+    for (const [input, expected] of cases) {
+      assert.equal(make(null).clean(input), expected, input);
+      const again = make(null);
+      assert.equal(again.clean(expected), expected, expected);
+      assert.equal(again.count, 0, expected);
+    }
+  }
+});
+
+test("near misses of the eleven shapes stay as written: commit ids, code, flags and prose", () => {
+  const both = [
+    `commit ${SHA}`,
+    `git show ${SHA}`,
+    `the secret key fix landed in ${SHA}`,
+    `secret key ${SHA}`,
+    "pass=true",
+    "pass=1",
+    "pass=false",
+    "auth=true",
+    "auth=None",
+    "the auth service is down; fix auth in the login flow",
+    "bypass=yes and oauth=enabled",
+    "docker login --password-stdin registry.example.com",
+    "mysql -u root -p orders",
+    "mysql -P 3307 -h db",
+    "the password is required",
+    "your password is too short",
+    "the password is stored in 1Password",
+    "sendgrid keys start with SG. and Google tokens with ya29.",
+  ];
+  // The stored net keeps code; `capture share` blanks a credential-named assignment's value, code included.
+  const storedOnly = [
+    "const password = getPassword();",
+    "auth = requests.auth.HTTPBasicAuth(user, pw)",
+    "pass=$SMTP_PASS",
+    "docker login -p $DOCKER_PASSWORD registry.example.com",
+  ];
+  for (const text of [...both, ...storedOnly]) {
+    const redactor = createRedactor(null);
+    assert.equal(redactor.clean(text), text);
+    assert.equal(redactor.count, 0, text);
+  }
+  for (const text of both) {
+    const redactor = createShareRedactor(null);
+    assert.equal(redactor.clean(text), text);
+    assert.equal(redactor.count, 0, text);
+  }
+  // Next to an access key id, a commit id stays; only the id is blanked.
+  assert.equal(createRedactor(null).clean(`${AWS_ID} rotated in ${SHA}`), `[redacted: AWS access key] rotated in ${SHA}`);
+  assert.equal(createRedactor(null).clean(`${AWS_ID} ${SHA}`), `[redacted: AWS access key] ${SHA}`);
 });
