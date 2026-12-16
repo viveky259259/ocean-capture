@@ -133,6 +133,7 @@ capture list                    # every stored chat
 capture hook install            # capture after every commit; `capture hook remove` undoes it
 capture status                  # where the store is, what is in it, where it looks for chats
 capture share claude-5e6f7a8b9c --pr 42 --dry-run   # what sharing this chat with pull request 42 would send
+capture share --delete chat_01JX...  # delete a chat you shared, by the id share printed
 ```
 
 | Option | Meaning |
@@ -150,12 +151,14 @@ capture share claude-5e6f7a8b9c --pr 42 --dry-run   # what sharing this chat wit
 | `--github-repo <owner/name>` | `share`: the pull request's GitHub repository (default: from the `origin` remote) |
 | `--dry-run` | `share`: print what would be sent and send nothing; with `--json`, only the body |
 | `--hub <origin>` | `share`: your Ocean hub's origin, such as `https://hub.example.com` (also `CAPTURE_HUB`) |
-| `-y`, `--yes` | `share`: send without asking |
+| `--delete <chat_id>` | `share`: delete a chat you shared from the hub, instead of sharing one |
+| `-y`, `--yes` | `share`: send (or delete) without asking; the preview is still printed |
 
 Exit codes: `0` done, `1` nothing found (no chat explains the line, no search hit), `2` wrong usage,
 `3` not a git repository, or git or gh failed, `4` the store is missing or unreadable, `5` `share`: sign-in or the
 hub failed (unreachable, sign-in declined or expired, 401, 403, 5xx), `6` `share`: not sent (you said no, the hub
-refused the chat with 400 or 413, the chat has no request, or a secret pattern still matched after redaction).
+refused the chat with 400 or 413, the chat has no request, or a secret pattern still matched after redaction;
+for `--delete`, you said no). `share --delete` exits `1` when the hub has no such chat of yours (404).
 Every error says what to do next.
 
 ## Sharing a chat with an Ocean review
@@ -169,15 +172,22 @@ can read why the change was made (ADR-0021 in ocean-platform). It is the only co
   `ocean.agent-chat.v2` upload body; `--dry-run --json` prints exactly it and sends nothing.
 - **Where it goes.** To `POST <hub>/v1/agent-chats`, as you: Capture signs you in with the device-code flow
   (you open a link and enter a code). It is private to Ocean review on your hub, kept for 180 days, and never
-  posted on the pull request. Only you can delete it.
+  posted on the pull request. Only you, its uploader, can delete it: `capture share --delete <chat_id>` (the id
+  share printed) asks, signs you in the same way and sends `DELETE <hub>/v1/agent-chats/<chat_id>`. The hub clears
+  the text and keeps a record that it existed (id, digest, who, when).
 - **Redacted again first.** Before printing or sending, every turn passes a stricter redactor than the store's
   (a credential-named word followed by `=` or `:` loses its value anywhere), then a second, separate check.
   If anything still looks like a secret, nothing is printed or sent. Pattern redaction is still a net, not a
   guarantee: read the `--dry-run` output first.
 - **Size.** The hub takes at most 256 KiB of chat text. A longer chat keeps its earliest turns that fit, and
   Capture says so. A chat with no request from you is not shared.
-- **It asks.** Without `--yes` it shows the pull request, the number of turns and redactions and the hub, and
-  sends only after you answer `y`.
+- **It shows what it sends, then asks.** Before anything is sent, it prints every turn that will go, redacted,
+  with who said it and when: the first 8 lines of each turn, lines cut at 200 characters, at most 50 turns, each
+  cut said (`--dry-run` prints all of it). Then the pull request, the number of turns and redactions and the hub,
+  and it sends only after you answer `y`. `--yes` skips the question but still prints the preview, on stderr.
+- **Ocean Terminal hands off to it.** After Terminal creates a pull request, it opens
+  `capture share <id> --pr <n> --github-repo <owner/name>` in a shell pane; Capture shows, asks, signs in and sends.
+  Terminal holds no hub token.
 
 Settings, from the environment (your hub's operator gives the values; there are no defaults):
 
@@ -188,11 +198,11 @@ Settings, from the environment (your hub's operator gives the values; there are 
 | `CAPTURE_AUTH_DEVICE_URL` | The device authorization endpoint (RFC 8628) |
 | `CAPTURE_AUTH_TOKEN_URL` | The token endpoint |
 
-The sign-in asks for the scope `ocean:agent-chat:write`, which the hub requires to accept a chat; if your
+The sign-in asks for the scope `ocean:agent-chat:write`, which the hub requires to accept or delete a chat; if your
 account lacks it, the hub answers 403 and Capture says to ask your Ocean admin for it.
 Every address must be https (plain http only for `localhost` or `127.0.0.1`). It also needs `gh`, signed in to
 GitHub. Not yet: the sign-in is not remembered, so each share signs in again, and the token is held in memory
-only for that one upload.
+only for that one upload or delete.
 
 Where Capture looks for chats: Claude Code in `~/.claude/projects` (or `CLAUDE_CONFIG_DIR`), Codex CLI in
 `~/.codex/sessions` and `~/.codex/archived_sessions` (or `CODEX_HOME`). `CAPTURE_CLAUDE_HOME` and
