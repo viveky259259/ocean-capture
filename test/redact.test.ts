@@ -62,3 +62,16 @@ test("knows env files, and commands that read them", () => {
   for (const command of ["cat .env", "grep KEY ./config/.env.local | head", "source .env && npm start", "sed -n 1,5p '.env'"]) assert.equal(commandReadsEnvFile(command), true, command);
   for (const command of ["cat .env.example", "npm test", "echo process.env.HOME", "ls src/env"]) assert.equal(commandReadsEnvFile(command), false, command);
 });
+
+test("only a complete redaction marker is left alone; a value that merely starts like one is blanked", () => {
+  for (const text of ["API_TOKEN=[redacted-but-real-8f93]", `"api_key": "[redacted-but-real-8f93]"`, "https://pat:[redacted-but-real-8f93]@example.com/repo.git"]) {
+    const redactor = createRedactor(null);
+    const cleaned = redactor.clean(text);
+    assert.ok(!cleaned.includes("but-real-8f93"), `survived: ${cleaned}`);
+  }
+  for (const marker of ["API_TOKEN=[redacted]", "API_TOKEN=[redacted: credential]", `"api_key": "[redacted: credential]"`, "https://pat:[redacted: password in a URL]@example.com"]) {
+    const redactor = createRedactor(null);
+    assert.equal(redactor.clean(marker), marker);
+    assert.equal(redactor.count, 0, marker);
+  }
+});

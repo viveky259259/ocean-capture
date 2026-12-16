@@ -12,8 +12,16 @@ interface Pattern {
   readonly keepName?: boolean;
 }
 
+/**
+ * A complete redaction marker, `[redacted]` or `[redacted: what]`, followed by the end of the value. Only a whole
+ * marker is left alone: a value that merely starts like one (`[redacted-but-real-8f93]`) is still a value.
+ */
+const MARKER = String.raw`\[redacted(?:: [a-z ]{1,40})?\]`;
+const MARKER_ENDS = String.raw`(?=[\s"',;.)\]}@]|$)`;
+const NOT_MARKER = String.raw`(?!${MARKER}${MARKER_ENDS})`;
+
 /** A value that is plainly not a secret, or one an earlier pattern already blanked. */
-const NOT_A_VALUE = String.raw`(?!(?:[0-9.]+|true|false|nil|null|None|undefined)(?:[\s"',;)]|$))(?!\[redacted)`;
+const NOT_A_VALUE = String.raw`(?!(?:[0-9.]+|true|false|nil|null|None|undefined)(?:[\s"',;)]|$))${NOT_MARKER}`;
 
 const PATTERNS: readonly Pattern[] = [
   // A private key runs to its END line; without one, to the end of the text it was pasted in.
@@ -33,7 +41,10 @@ const PATTERNS: readonly Pattern[] = [
   },
   // The same names as a JSON or YAML field with a quoted value, in any case.
   {
-    regex: /(["']?\b[A-Za-z0-9_-]{0,40}(?:secret|token|password|passwd|passphrase|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_-]{0,40}["']?\s*:\s*)(?!["']\[redacted)(?:"[^"\n]{4,}"|'[^'\n]{4,}')/gi,
+    regex: new RegExp(
+      String.raw`(["']?\b[A-Za-z0-9_-]{0,40}(?:secret|token|password|passwd|passphrase|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_-]{0,40}["']?\s*:\s*)(?!["']${MARKER}["'])(?:"[^"\n]{4,}"|'[^'\n]{4,}')`,
+      "gi",
+    ),
     what: "credential",
     keepName: true,
   },
@@ -46,7 +57,7 @@ const PATTERNS: readonly Pattern[] = [
     what: "credential",
     keepName: true,
   },
-  { regex: /(:\/\/[A-Za-z0-9._%+-]{1,64}:)(?!\[redacted)[^@\s/]{3,}(?=@)/g, what: "password in a URL", keepName: true },
+  { regex: new RegExp(String.raw`(:\/\/[A-Za-z0-9._%+-]{1,64}:)(?!${MARKER}@)[^@\s/]{3,}(?=@)`, "g"), what: "password in a URL", keepName: true },
   { regex: /((?:^|\s)(?:-u|--user)[ =])[^\s:]+:[^\s]{3,}/g, what: "user name and password", keepName: true },
 
   // Known shapes, wherever they appear.
@@ -78,6 +89,24 @@ export function commandReadsEnvFile(command: string): boolean {
   return false;
 }
 
+/**
+ * Extra patterns for a chat that is about to leave the machine (`capture share`). Stricter than what is stored:
+ * a credential-named word followed by `=` or `:` loses its value in any case and anywhere in a sentence, code
+ * included, because a blanked line of code costs a reader less than an uploaded password. Covers the ten leak
+ * cases of ocean-assurance `fintech-review/test/fixtures/secret-leak-cases.mjs`. An unquoted value runs to the next
+ * space or quote, punctuation included (`pwd=,letmein99`), and loses only a trailing `,` or `;`.
+ */
+const SHARE_PATTERNS: readonly Pattern[] = [
+  {
+    regex: new RegExp(
+      String.raw`(["']?\b[A-Za-z0-9_-]{0,40}(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?)[A-Za-z0-9_-]{0,40}["']?\s*[:=]\s*)(?!["']?${MARKER}["']?${MARKER_ENDS})(?:"[^"\n]{3,}"|'[^'\n]{3,}'|(?=[^\s"']{3,})[^\s"']*[^\s"',;])`,
+      "gi",
+    ),
+    what: "credential",
+    keepName: true,
+  },
+];
+
 export interface Redactor {
   clean(text: string): string;
   /** How many pieces were blanked so far (home-folder rewrites are not counted). */
@@ -90,6 +119,18 @@ function escapeRegex(text: string): string {
 
 /** @param home the user's home folder, written as `~` wherever it appears. Null leaves paths alone. */
 export function createRedactor(home: string | null): Redactor {
+  return redactorWith(home, PATTERNS);
+}
+
+/** The redactor `capture share` runs over a chat before it is printed or sent: the stored patterns, then stricter ones. */
+export function createShareRedactor(home: string | null): Redactor {
+  return redactorWith(home, [...PATTERNS, ...SHARE_PATTERNS]);
+}
+
+/** The redactor's name in an upload body (`redaction`), so a reader knows which net a chat went through. */
+export const SHARE_REDACTION = "capture.redact";
+
+function redactorWith(home: string | null, patterns: readonly Pattern[]): Redactor {
   let homeRegex: RegExp | null = null;
   const trimmed = home?.replace(/[\\/]+$/, "") ?? "";
   if (trimmed.length > 1) {
@@ -105,7 +146,7 @@ export function createRedactor(home: string | null): Redactor {
     },
     clean(text: string): string {
       let result = homeRegex === null ? text : text.replace(homeRegex, "~");
-      for (const pattern of PATTERNS) {
+      for (const pattern of patterns) {
         result = result.replace(pattern.regex, (_match, name: unknown) => {
           count += 1;
           return `${pattern.keepName === true && typeof name === "string" ? name : ""}[redacted: ${pattern.what}]`;
