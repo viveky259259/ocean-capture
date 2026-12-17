@@ -158,7 +158,7 @@ test("the pull request's repository id and head come from gh, and are checked", 
   assert.throws(() => resolvePullRequest("ocean/test", 7, gh({ api: "44", pr: "main" })), (error: unknown) => error instanceof CaptureError && error.exitCode === EXIT_GIT);
 });
 
-test("all ten leak cases are blanked before the body is printed, in requests and replies alike", (t) => {
+test("every leak case is blanked before the body is printed, in requests and replies alike", (t) => {
   const repo = createTestRepo(t);
   const events: Omit<StoredEvent, "n">[] = SECRET_LEAK_CASES.flatMap(({ text }, i) => [
     { at: `2026-12-07T10:${String(i).padStart(2, "0")}:00.000Z`, kind: "user" as const, text },
@@ -175,8 +175,8 @@ test("all ten leak cases are blanked before the body is printed, in requests and
     "no raw value reaches the body",
   );
   const body = JSON.parse(result.stdout) as ShareBody;
-  assert.equal(body.turns.length, 20);
-  assert.equal(body.redactions, 20, "each blanked value is counted once");
+  assert.equal(body.turns.length, 2 * SECRET_LEAK_CASES.length);
+  assert.equal(body.redactions, 2 * SECRET_LEAK_CASES.length, "each blanked value is counted once");
   for (const turn of body.turns) assert.match(turn.text, /\[redacted: [a-z ]+\]/);
 });
 
