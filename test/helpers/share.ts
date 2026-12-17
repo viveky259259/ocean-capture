@@ -83,6 +83,8 @@ export interface FakeHubOptions {
   /** Status the upload endpoint answers with, and its JSON body. */
   uploadStatus?: number;
   uploadBody?: unknown;
+  /** Status `DELETE /v1/agent-chats/{id}` answers with; by default 204 for chat_fake_0001 (the uploader's) and 404 otherwise. */
+  deleteStatus?: number;
 }
 
 export interface FakeHub {
@@ -140,6 +142,16 @@ export async function startFakeHub(t: TestContext, options: FakeHubOptions = {})
       if (path === "/v1/agent-chats" && request.method === "POST") {
         if (request.headers.authorization !== `Bearer ${token}`) return reply(401, { error: "unauthorized" });
         return reply(options.uploadStatus ?? 201, options.uploadBody ?? { chat_id: "chat_fake_0001", uploaded_at: "2026-12-09T10:00:00.000Z" });
+      }
+      const deleted = /^\/v1\/agent-chats\/([^/?#]+)$/.exec(path);
+      if (deleted !== null && request.method === "DELETE") {
+        if (request.headers.authorization !== `Bearer ${token}`) return reply(401, { error: "unauthorized" });
+        const status = options.deleteStatus ?? (deleted[1] === "chat_fake_0001" ? 204 : 404);
+        if (status === 204) {
+          response.writeHead(204);
+          return response.end();
+        }
+        return reply(status, { error: status === 404 ? "not found" : "refused" });
       }
       return reply(404, { error: "not found" });
     });

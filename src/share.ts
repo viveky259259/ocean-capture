@@ -2,19 +2,22 @@
  * `capture share`: one stored chat, as the upload body of ADR-0021 (ocean-platform), `ocean.agent-chat.v2`, sent to
  * an Ocean hub as the signed-in person. The only Capture code that uses the network; every other command is offline.
  *
- * The body is built here and nowhere else: Ocean Terminal gets it from `capture share --dry-run --json` and posts it
- * with its own token. What is uploaded is private to Ocean review and never posted on the pull request.
+ * The body is built and sent here and nowhere else (ADR-0021 as amended on 9 Dec 2026): Ocean Terminal holds no hub
+ * token, so after it creates a pull request it opens `capture share <id> --pr <n> --github-repo <owner/name>` in a
+ * shell pane, and Capture shows what will be sent, asks, signs in by device code and sends. `--dry-run --json`
+ * prints the body for anyone who wants to read it first. What is uploaded is private to Ocean review and never
+ * posted on the pull request; `capture share --delete <chat_id>` removes it again.
  */
 import { execFileSync } from "node:child_process";
 
-import { CaptureError, EXIT_GIT, EXIT_HUB, EXIT_NOT_SENT, EXIT_OK, EXIT_USAGE } from "./errors.ts";
+import { CaptureError, EXIT_GIT, EXIT_HUB, EXIT_NOT_SENT, EXIT_NOTHING_FOUND, EXIT_OK, EXIT_USAGE } from "./errors.ts";
 import { createShareRedactor, SHARE_REDACTION, type Redactor } from "./redact.ts";
 import type { StoredSession } from "./store.ts";
 
 export const SHARE_SCHEMA = "ocean.agent-chat.v2";
 /**
  * The scope a hub requires on the user token for `POST` and `DELETE /v1/agent-chats` (ocean-platform #473); without
- * it the hub answers 403. Asked for in the device authorization request. Ocean Terminal uses the same name.
+ * it the hub answers 403. Asked for in the device authorization request, for sharing and for deleting alike.
  */
 export const AGENT_CHAT_WRITE_SCOPE = "ocean:agent-chat:write";
 /** The hub refuses total turn text over 256 KiB (413); a client keeps the earliest turns that fit. */
@@ -254,17 +257,57 @@ export async function postChat(hub: string, token: string, body: ShareBody, fetc
     if (typeof chatId !== "string" || !CHAT_ID.test(chatId)) throw hubError("the hub answered 201 without a chat id.", "The chat may have been stored; check with the hub's operator before sharing it again.");
     return { chat_id: chatId, uploaded_at: typeof value["uploaded_at"] === "string" ? oneLine(value["uploaded_at"], 40) : "" };
   }
-  if (response.status === 401) throw hubError("the hub did not accept your sign-in (401).", "Check that --hub and the sign-in settings belong to the same Ocean hub, then try again.");
-  if (response.status === 403) {
-    throw hubError(
-      "the hub refused the upload (403): your sign-in lacks the agent-chat write permission.",
-      `Ask your Ocean admin to grant your account the \`${AGENT_CHAT_WRITE_SCOPE}\` scope for Capture's sign-in client (and to check the repository is enrolled), then run \`capture share\` again. Nothing was stored.`,
+  throw refusal(response.status, said);
+}
+
+/** What a hub's answer other than success means for the person, for an upload or a delete alike. */
+function refusal(status: number, said: string): CaptureError {
+  if (status === 401) return hubError("the hub did not accept your sign-in (401).", "Check that --hub and the sign-in settings belong to the same Ocean hub, then try again.");
+  if (status === 403) {
+    return hubError(
+      "the hub refused (403): your sign-in lacks the agent-chat write permission.",
+      `Ask your Ocean admin to grant your account the \`${AGENT_CHAT_WRITE_SCOPE}\` scope for Capture's sign-in client (and to check the repository is enrolled), then run \`capture share\` again. Nothing was changed.`,
     );
   }
-  if (response.status === 413) throw new CaptureError(EXIT_NOT_SENT, "the hub refused the chat as too large (413).", "Capture keeps chats under 256 KiB; the hub's limit may be lower. Nothing was stored.");
-  if (response.status === 400) throw new CaptureError(EXIT_NOT_SENT, `the hub refused the chat: ${said.length > 0 ? oneLine(said) : "bad request (400)"}.`, "Nothing was stored. This Capture may be older than the hub; update it and try again.");
-  if (response.status >= 500) throw hubError(`the hub failed (${response.status}).`, "Try again later. Nothing was confirmed as stored.");
-  throw hubError(`the hub answered ${response.status}.`, "Nothing was confirmed as stored. Check --hub.");
+  if (status === 413) return new CaptureError(EXIT_NOT_SENT, "the hub refused the chat as too large (413).", "Capture keeps chats under 256 KiB; the hub's limit may be lower. Nothing was stored.");
+  if (status === 400) return new CaptureError(EXIT_NOT_SENT, `the hub refused the chat: ${said.length > 0 ? oneLine(said) : "bad request (400)"}.`, "Nothing was stored. This Capture may be older than the hub; update it and try again.");
+  if (status >= 500) return hubError(`the hub failed (${status}).`, "Try again later. Nothing was confirmed.");
+  return hubError(`the hub answered ${status}.`, "Nothing was confirmed. Check --hub.");
+}
+
+/** `DELETE {hub}/v1/agent-chats/{chat_id}` with the person's token. Only the uploader may delete; anyone else gets 404. */
+export async function deleteChat(hub: string, token: string, chatId: string, fetch: typeof globalThis.fetch): Promise<void> {
+  const response = await post({ fetch }, `${hub}/v1/agent-chats/${encodeURIComponent(chatId)}`, { method: "DELETE", headers: { accept: "application/json", authorization: `Bearer ${token}` } }, "delete");
+  if (response.status === 204 || response.status === 200) return;
+  const value = await readJson(response);
+  const said = typeof value["error"] === "string" ? value["error"] : typeof value["message"] === "string" ? value["message"] : "";
+  if (response.status === 404) {
+    throw new CaptureError(EXIT_NOTHING_FOUND, `the hub has no chat ${chatId} that you uploaded (404).`, "It may be deleted or expired already, or someone else uploaded it: only the uploader can delete a chat.");
+  }
+  throw refusal(response.status, said);
+}
+
+export interface UnshareInput {
+  /** The hub's id for the chat, as `capture share` printed it. */
+  chatId: string;
+  yes: boolean;
+  json: boolean;
+  hub: string | undefined;
+}
+
+/** `capture share --delete <chat_id>`: asks, signs in as for sharing, and deletes one chat you uploaded. */
+export async function unshare(input: UnshareInput, deps: ShareDeps): Promise<number> {
+  if (!CHAT_ID.test(input.chatId)) {
+    throw new CaptureError(EXIT_USAGE, `'${oneLine(input.chatId, 140)}' is not a chat id.`, "Give the id `capture share` printed when it sent the chat, such as chat_01JX....");
+  }
+  const { hub, auth } = hubSettings(input.hub, deps.env);
+  const question = `Only the person who uploaded a chat can delete it. The hub then clears its text and keeps a record that it existed (id, digest, who, when).\nDelete chat ${input.chatId} from ${hub}? [y/N] `;
+  if (!input.yes && !(await deps.confirm(question))) throw new CaptureError(EXIT_NOT_SENT, "Not deleted.", "Nothing was sent.");
+  const token = await signIn(auth, deps);
+  await deleteChat(hub, token, input.chatId, deps.fetch);
+  if (input.json) deps.stdout(`${JSON.stringify({ chat_id: input.chatId, deleted: true })}\n`);
+  else deps.stdout(`Deleted chat ${input.chatId} from ${hub}. The hub keeps only a record that it existed, not its text.\n`);
+  return EXIT_OK;
 }
 
 export interface ShareInput {
@@ -312,6 +355,33 @@ function endpoint(name: string, raw: string | undefined, originOnly: boolean): s
   return originOnly ? url.origin : url.href;
 }
 
+/** How much of each turn the preview before the question shows: lines per turn, characters per line, and turns. */
+export const PREVIEW_LINES = 8;
+export const PREVIEW_LINE_CHARS = 200;
+export const PREVIEW_TURNS = 50;
+
+/** A line of chat as it is safe to print on a terminal: no escape sequences or other control characters. */
+function printable(line: string): string {
+  const clean = line.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "\uFFFD");
+  return clean.length > PREVIEW_LINE_CHARS ? `${clean.slice(0, PREVIEW_LINE_CHARS)}... [+${clean.length - PREVIEW_LINE_CHARS} characters]` : clean;
+}
+
+/**
+ * The turns that will be sent, already redacted, as the person reads them before saying yes: who spoke, when, and
+ * the start of what was said. Long turns, long lines and long chats are cut, and the cut is said.
+ */
+export function formatPreview(turns: readonly ShareTurn[], agent: string): string {
+  const lines: string[] = [];
+  turns.slice(0, PREVIEW_TURNS).forEach((turn, i) => {
+    lines.push(`[${i + 1}] ${turn.role === "user" ? "request (you)" : `reply (${agent})`} · ${turn.at ?? "no time"}`);
+    const text = turn.text.split(/\r?\n/);
+    for (const line of text.slice(0, PREVIEW_LINES)) lines.push(`    ${printable(line)}`);
+    if (text.length > PREVIEW_LINES) lines.push(`    [... ${text.length - PREVIEW_LINES} more lines not shown]`);
+  });
+  if (turns.length > PREVIEW_TURNS) lines.push(`[... ${turns.length - PREVIEW_TURNS} more turns not shown; \`capture share <id> --pr <n> --dry-run\` prints them all]`);
+  return `${lines.join("\n")}\n`;
+}
+
 function summary(input: ShareInput, built: BuiltBody, hub: string | null): string {
   const { body, trimmed } = built;
   const requests = body.turns.filter((turn) => turn.role === "user").length;
@@ -325,23 +395,27 @@ function summary(input: ShareInput, built: BuiltBody, hub: string | null): strin
   ].join("\n");
 }
 
+/** The hub and the sign-in settings, from --hub and the environment, checked before anything is asked or sent. */
+function hubSettings(hubFlag: string | undefined, env: NodeJS.ProcessEnv): { hub: string; auth: AuthConfig } {
+  const hub = endpoint("--hub", hubFlag ?? env["CAPTURE_HUB"], true);
+  const clientId = env["CAPTURE_AUTH_CLIENT_ID"]?.trim() ?? "";
+  if (clientId.length === 0) throw new CaptureError(EXIT_USAGE, "CAPTURE_AUTH_CLIENT_ID is not set: share needs it to sign you in.", "Set it to the client id your Ocean hub gives for Capture.");
+  return {
+    hub,
+    auth: {
+      clientId,
+      deviceUrl: endpoint("CAPTURE_AUTH_DEVICE_URL", env["CAPTURE_AUTH_DEVICE_URL"], false),
+      tokenUrl: endpoint("CAPTURE_AUTH_TOKEN_URL", env["CAPTURE_AUTH_TOKEN_URL"], false),
+    },
+  };
+}
+
 /** `capture share`. Returns the exit code; throws a CaptureError for anything the person can act on. */
 export async function share(input: ShareInput, deps: ShareDeps): Promise<number> {
   // Settings first, so a send that cannot happen asks gh nothing.
   let hub: string | null = null;
   let auth: AuthConfig | null = null;
-  if (!input.dryRun) {
-    hub = endpoint("--hub", input.hub ?? deps.env["CAPTURE_HUB"], true);
-    auth = {
-      clientId: (() => {
-        const id = deps.env["CAPTURE_AUTH_CLIENT_ID"]?.trim() ?? "";
-        if (id.length === 0) throw new CaptureError(EXIT_USAGE, "CAPTURE_AUTH_CLIENT_ID is not set: share needs it to sign you in.", "Set it to the client id your Ocean hub gives for Capture.");
-        return id;
-      })(),
-      deviceUrl: endpoint("CAPTURE_AUTH_DEVICE_URL", deps.env["CAPTURE_AUTH_DEVICE_URL"], false),
-      tokenUrl: endpoint("CAPTURE_AUTH_TOKEN_URL", deps.env["CAPTURE_AUTH_TOKEN_URL"], false),
-    };
-  }
+  if (!input.dryRun) ({ hub, auth } = hubSettings(input.hub, deps.env));
   if (input.repository === null) {
     throw new CaptureError(EXIT_USAGE, "share needs the pull request's GitHub repository.", "Give --github-repo owner/name, or add a GitHub `origin` remote.");
   }
@@ -358,6 +432,8 @@ export async function share(input: ShareInput, deps: ShareDeps): Promise<number>
     return EXIT_OK;
   }
 
+  // What will be sent comes first, then the counts, then the question. --yes skips only the question.
+  deps.stderr(`What will be sent, after redaction:\n\n${formatPreview(built.body.turns, built.body.agent)}\n`);
   const text = summary(input, built, hub);
   if (input.yes) deps.stderr(`${text}\n`);
   else if (!(await deps.confirm(`${text}\nSend it? [y/N] `))) throw new CaptureError(EXIT_NOT_SENT, "Not sent.", "Nothing left this machine except gh's lookup of the pull request.");

@@ -12,7 +12,7 @@ import { EXIT_NOTHING_FOUND, EXIT_OK, EXIT_USAGE, CaptureError } from "./errors.
 import { openRepo, relativeTo, tryGit, type Repo } from "./git.ts";
 import { hookStatus, installHook, removeHook } from "./hook.ts";
 import { LINK_TEXT, search, why, type WhyChat, type WhyResult } from "./query.ts";
-import { githubRepository, runGh, share } from "./share.ts";
+import { githubRepository, runGh, share, unshare, type ShareDeps } from "./share.ts";
 import { Store, type StoredEvent, type StoredSession } from "./store.ts";
 
 // Reading compressed Codex sessions uses a Node feature that prints an "experimental" warning on some versions.
@@ -30,7 +30,8 @@ Commands:
   list                     Every stored chat, newest first
   hook install|remove      Capture after every commit / stop doing that
   status                   Where the store is, what is in it, where chats are looked for
-  share <id> --pr <n>      Send one chat to your Ocean hub for the review of a pull request (asks first)
+  share <id> --pr <n>      Send one chat to your Ocean hub for the review of a pull request (shows it, asks first)
+  share --delete <chat_id> Delete a chat you shared from the hub (asks first)
 
 Options:
   --json                   Machine-readable output
@@ -48,7 +49,7 @@ Options:
   --github-repo <o/name>   share: its GitHub repository (default: from the origin remote)
   --dry-run                share: print what would be sent, and send nothing (with --json: only the body)
   --hub <origin>           share: your Ocean hub, e.g. https://hub.example.com (or CAPTURE_HUB)
-  -y, --yes                share: send without asking
+  -y, --yes                share: send or delete without asking (what is sent is still shown)
   -h, --help               Show this help
   -v, --version            Show the version
 
@@ -217,6 +218,7 @@ function run(argv: readonly string[]): number | Promise<number> {
         "github-repo": { type: "string" },
         "dry-run": { type: "boolean", default: false },
         hub: { type: "string" },
+        delete: { type: "string" },
         yes: { type: "boolean", short: "y", default: false },
         help: { type: "boolean", short: "h", default: false },
         version: { type: "boolean", short: "v", default: false },
@@ -392,6 +394,21 @@ function run(argv: readonly string[]): number | Promise<number> {
       return EXIT_OK;
     }
     case "share": {
+      const deps: ShareDeps = {
+        gh: runGh,
+        fetch: globalThis.fetch,
+        sleep: (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms)),
+        now: () => Date.now(),
+        confirm: askOnStdin,
+        stdout: (text) => process.stdout.write(text),
+        stderr: (text) => process.stderr.write(text),
+        env: process.env,
+        home: homedir(),
+      };
+      if (values.delete !== undefined) {
+        if (rest.length > 0) throw usage("--delete takes a hub chat id instead of a stored chat: give one or the other.", "Example: capture share --delete chat_01JX... (the id `capture share` printed).");
+        return unshare({ chatId: values.delete, yes: values.yes, json: values.json, hub: values.hub }, deps);
+      }
       const [id, ...extra] = rest;
       if (id === undefined || extra.length > 0) throw usage("share needs one chat id and --pr.", "Example: capture share claude-5e6f7a8b9c --pr 42 --dry-run");
       if (values.pr === undefined || !/^[1-9][0-9]{0,15}$/.test(values.pr)) throw usage(`--pr must be a pull request number, got '${values.pr ?? ""}'.`, "Example: capture share claude-5e6f7a8b9c --pr 42");
@@ -412,17 +429,7 @@ function run(argv: readonly string[]): number | Promise<number> {
           yes: values.yes,
           hub: values.hub,
         },
-        {
-          gh: runGh,
-          fetch: globalThis.fetch,
-          sleep: (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms)),
-          now: () => Date.now(),
-          confirm: askOnStdin,
-          stdout: (text) => process.stdout.write(text),
-          stderr: (text) => process.stderr.write(text),
-          env: process.env,
-          home: homedir(),
-        },
+        deps,
       );
     }
     default:
