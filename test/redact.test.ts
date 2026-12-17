@@ -84,7 +84,7 @@ const AWS_SECRET = "dq5RdHmY0I/m6rvvyHe2" + "pDHB19TYs+ZESUn3H33y";
 const WEBHOOK = "T04QX7RZ2M/B06LW9KD3P/" + "rwdhpSEymUI6tlXpysvBomqo";
 const AZURE_KEY = "zX4bGyYDkIll+uGKezGgyoQj9AkRS46p329G6eui" + "8qTnp==";
 // A git commit id is 40 hex characters, as long as an AWS secret key: it is never blanked alone.
-const SHA = "3f9a1c0e" + "b27d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d";
+const SHA = "b27d4e5f" + "6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d";
 
 test("every leak case is blanked before a chat is stored, once, and blanking again finds nothing more", () => {
   for (const { text, secret } of SECRET_LEAK_CASES.slice(10)) {
@@ -170,4 +170,87 @@ test("near misses of the eleven shapes stay as written: commit ids, code, flags 
   // Next to an access key id, a commit id stays; only the id is blanked.
   assert.equal(createRedactor(null).clean(`${AWS_ID} rotated in ${SHA}`), `[redacted: AWS access key] rotated in ${SHA}`);
   assert.equal(createRedactor(null).clean(`${AWS_ID} ${SHA}`), `[redacted: AWS access key] ${SHA}`);
+});
+
+// CodeRabbit's review of PR 4 (16 Dec 2026).
+test("a commit id in the near-miss cases is exactly 40 hex characters, as long as an AWS secret key", () => {
+  assert.match(SHA, /^[0-9a-f]{40}$/);
+});
+
+test("a quoted password is blanked whole, spaces included, before it is stored and before it is shared", () => {
+  const cases: [string, string, string[]][] = [
+    [`mysql -u root -p"two words here" db`, `mysql -u root -p"[redacted: password]" db`, ["two", "words", "here"]],
+    [`mysql -u root -p'two words' db`, `mysql -u root -p'[redacted: password]' db`, ["two", "words"]],
+    [`mysql --password="two words" db`, `mysql --password="[redacted: password]" db`, ["two", "words"]],
+    [`docker login -p "two words" registry`, `docker login -p "[redacted: password]" registry`, ["two", "words"]],
+    [`docker login --password='two words' r`, `docker login --password='[redacted: password]' r`, ["two", "words"]],
+    [`pass="two words here"`, `pass="[redacted: credential]"`, ["two", "words", "here"]],
+    [`auth='a1 b2 c3'`, `auth='[redacted: credential]'`, ["a1", "b2", "c3"]],
+    [`my password is "correct horse battery"`, `my password is "[redacted: password]"`, ["correct", "horse", "battery"]],
+    // Quoted, it is a string, not code: the code guards apply to unquoted values only.
+    [`pass="getAuth()"`, `pass="[redacted: credential]"`, ["getAuth"]],
+    [`auth='self.secret'`, `auth='[redacted: credential]'`, ["self.secret"]],
+  ];
+  for (const make of [createRedactor, createShareRedactor]) {
+    for (const [input, expected, words] of cases) {
+      const redactor = make(null);
+      const once = redactor.clean(input);
+      assert.equal(once, expected, input);
+      assert.equal(redactor.count, 1, input);
+      for (const word of words) assert.ok(!once.includes(word), `${word} survived: ${once}`);
+      const again = make(null);
+      assert.equal(again.clean(once), once, `not stable: ${once}`);
+      assert.equal(again.count, 0, once);
+    }
+  }
+});
+
+test("blanking a chat that was already blanked changes nothing, a colon after the phrase included", () => {
+  const phrases = [
+    "my password is: hunter2",
+    "the db password was: hunter2",
+    "my password is hunter2",
+    "Password is: hunter2",
+    'my password is: "hunter2"',
+  ];
+  for (const make of [createRedactor, createShareRedactor]) {
+    for (const text of phrases) {
+      const first = make(null);
+      const once = first.clean(text);
+      assert.ok(!once.includes("hunter2"), once);
+      assert.equal(first.count, 1, text);
+      const again = make(null);
+      assert.equal(again.clean(once), once, `not stable: ${once}`);
+      assert.equal(again.count, 0, once);
+    }
+  }
+});
+
+test("code after auth= or pass= stays: await, new and arrow functions; a literal still goes", () => {
+  const code = [
+    "auth = await getAuth()",
+    "auth = new Auth()",
+    "pass = await vault.read(name)",
+    "items.map(auth => auth.token)",
+    "users.filter(pass=>pass.valid)",
+  ];
+  for (const make of [createRedactor, createShareRedactor]) {
+    for (const text of code) {
+      const redactor = make(null);
+      assert.equal(redactor.clean(text), text);
+      assert.equal(redactor.count, 0, text);
+    }
+    assert.equal(make(null).clean("auth = AbcSecret42"), "auth = [redacted: credential]");
+    assert.equal(make(null).clean("pass=newpass123"), "pass=[redacted: credential]");
+  }
+});
+
+test("a long line of mysql or docker login commands is redacted in linear time", () => {
+  // Quadratic matching took about half a second at 48,000 characters (CodeRabbit's probe); this is 480,000.
+  for (const text of ["mysql ".repeat(80_000), "docker login ".repeat(37_000)]) {
+    const started = performance.now();
+    createShareRedactor(null).clean(text);
+    const ms = performance.now() - started;
+    assert.ok(ms < 3_000, `${text.slice(0, 13)} x ${text.length}: ${Math.round(ms)} ms`);
+  }
 });

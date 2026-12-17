@@ -29,8 +29,22 @@ const NOT_A_VALUE = String.raw`(?!(?:[0-9.]+|true|false|nil|null|None|undefined)
  */
 const AWS_SECRET_KEY = String.raw`(?![0-9a-fA-F]{40}(?![A-Za-z0-9/+]))[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])`;
 
-/** Code, not a literal: a variable (`$X`, `${X}`, `%X%`, `<X>`), a call or index (`getAuth()`), a member (`self.pw`). */
-const NOT_CODE = String.raw`(?![$%{<])(?![A-Za-z_][\w.]*\s*[(\[])(?!(?:[A-Za-z_]\w*\.)+[A-Za-z_]\w*(?:[\s"',;&)\]}]|$))`;
+/** A variable, quoted or not: `$X`, `${X}`, `%X%`, `<X>`. */
+const NOT_VARIABLE = String.raw`(?![$%{<])`;
+
+/**
+ * Code, not a literal, checked on an unquoted value only (a quoted one is a string): a call or index (`getAuth()`), a
+ * member (`self.pw`), or `await`/`new` before a name (`await getAuth()`, `new Auth()`).
+ */
+const NOT_CODE = String.raw`(?![A-Za-z_][\w.]*\s*[(\[])(?!(?:[A-Za-z_]\w*\.)+[A-Za-z_]\w*(?:[\s"',;&)\]}]|$))(?!(?:await|new)[ \t]+[A-Za-z_$])`;
+
+/**
+ * The value after a name that may end in an opening quote. Quoted, it runs to the closing quote, spaces included, so a
+ * password of several words goes whole and a value already blanked is left alone; unquoted, `unquoted` says how far.
+ */
+function quotedOr(unquoted: string): string {
+  return String.raw`(?:(?<=")${NOT_MARKER}[^"\n]+(?=")|(?<=')${NOT_MARKER}[^'\n]+(?=')|${unquoted})`;
+}
 
 /** A word that says how something is set, not what it is: `auth=basic`, `pass=none`. */
 const NOT_A_MODE = String.raw`(?!(?:yes|no|on|off|none|basic|bearer|digest|token|oauth2?|required|optional|enabled|disabled)(?:[\s"',;&)\]}]|$))`;
@@ -86,28 +100,31 @@ const PATTERNS: readonly Pattern[] = [
     what: "aws secret key",
     keepName: true,
   },
-  // `mysql -pX` (the password glued to `-p`; `-P` is the port) and `mysql --password=X`.
+  // `mysql -pX` (the password glued to `-p`; `-P` is the port) and `mysql --password=X`. The search for the flag stops
+  // at the next command name, so a line of many is read once rather than again from each one.
   {
-    regex: new RegExp(String.raw`(\bmysql(?:dump|admin|import|show|check|sh)?\b[^\n|;&]*?[ \t](?:-p|--password[= ])["']?)(?=[^\s"'])${NOT_A_VALUE}(?![$%{<])[^\s"']+`, "g"),
+    regex: new RegExp(String.raw`(\bmysql(?:dump|admin|import|show|check|sh)?\b(?:(?!\bmysql)[^\n|;&])*?[ \t](?:-p|--password[= ])["']?)(?=[^\s"'])${NOT_A_VALUE}${NOT_VARIABLE}${quotedOr(String.raw`[^\s"']+`)}`, "g"),
     what: "password",
     keepName: true,
   },
   // `docker login -p X`, `--password X`; `--password-stdin` takes no value.
   {
-    regex: new RegExp(String.raw`(\bdocker[ \t]+login\b[^\n|;&]*?[ \t](?:-p|--password)(?:[ \t]+|=)["']?)${NOT_A_VALUE}(?![$%{<])[^\s"']+`, "g"),
+    regex: new RegExp(String.raw`(\bdocker[ \t]+login\b(?:(?!\bdocker\b)[^\n|;&])*?[ \t](?:-p|--password)(?:[ \t]+|=)["']?)${NOT_A_VALUE}${NOT_VARIABLE}${quotedOr(String.raw`[^\s"']+`)}`, "g"),
     what: "password",
     keepName: true,
   },
-  // `pass=X`, `auth=X`: an assignment only, so prose about auth stays; code on the right stays.
+  // `pass=X`, `auth=X`: an assignment only (not `==`, not an arrow `=>`), so prose about auth stays; code on the right
+  // stays when it is unquoted.
   {
-    regex: new RegExp(String.raw`(\b(?:pass|auth)[ \t]*=(?!=)[ \t]*["']?)${NOT_A_VALUE}${NOT_A_MODE}${NOT_CODE}[^\s"',;&)\]}]+`, "gi"),
+    regex: new RegExp(String.raw`(\b(?:pass|auth)[ \t]*=(?![=>])[ \t]*["']?)${NOT_A_VALUE}${NOT_A_MODE}${NOT_VARIABLE}${quotedOr(String.raw`${NOT_CODE}[^\s"',;&)\]}]+`)}`, "gi"),
     what: "credential",
     keepName: true,
   },
-  // "my password is X", "the db password is X", "password is: X".
+  // "my password is X", "the db password is X", "password is: X". The value never starts at the colon: over text
+  // already blanked, the optional `:?` would give the colon back and it would be blanked as a second password.
   {
     regex: new RegExp(
-      String.raw`(\b(?:(?:my|the|our|your|his|her|their)[ \t]+(?:[A-Za-z0-9_-]+[ \t]+)?(?:password|passphrase|passcode)[ \t]+(?:is|was)[ \t]*:?|(?:password|passphrase|passcode)[ \t]+(?:is|was)[ \t]*:)[ \t]*["']?)${NOT_A_VALUE}${NOT_PROSE}(?![$%{<])[^\s"',;)\]}]+`,
+      String.raw`(\b(?:(?:my|the|our|your|his|her|their)[ \t]+(?:[A-Za-z0-9_-]+[ \t]+)?(?:password|passphrase|passcode)[ \t]+(?:is|was)[ \t]*:?|(?:password|passphrase|passcode)[ \t]+(?:is|was)[ \t]*:)[ \t]*["']?)(?!:)${NOT_A_VALUE}${NOT_VARIABLE}${quotedOr(String.raw`${NOT_PROSE}[^\s"',;)\]}]+`)}`,
       "gi",
     ),
     what: "password",
