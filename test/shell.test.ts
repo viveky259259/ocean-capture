@@ -43,3 +43,12 @@ test("subshells, arithmetic, [[ ]] tests, patches and cp -t name no wrong file",
   assert.deepEqual(paths("apply_patch *** Begin Patch\n*** Update File: src/a.ts\n@@\n+const f = (x) => x + 1;\n+if (a > limit) go();\n*** End Patch"), [], "a patch's => and > are code");
   assert.deepEqual(paths("cp -t dest a.txt b.txt"), [], "with -t the sources come last; nothing is claimed");
 });
+
+test("~ is a guess in a live command, and the home folder in stored text", () => {
+  assert.deepEqual(paths("echo hello there > ~/notes.txt"), [], "a live ~ is left to the shell");
+  const stored = (script: string): string[] => shellWrites(script, { tildeIsHome: true }).map((write) => write.path);
+  assert.deepEqual(stored("echo hello there > ~/repo/notes.txt"), ["~/repo/notes.txt"]);
+  assert.deepEqual(stored("cd ~/repo && touch a.txt; cd ~ && touch b.txt"), ["~/repo/a.txt", "~/b.txt"]);
+  assert.deepEqual(stored("cd sub && touch ~/repo/c.txt"), ["~/repo/c.txt"], "a path under ~ is not joined to the folder");
+  assert.deepEqual(stored("touch ~other/x.txt ~/*.txt"), [], "~user and globs stay unknown");
+});

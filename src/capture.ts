@@ -5,7 +5,7 @@ import { ADAPTERS } from "./adapters/index.ts";
 import type { AgentAdapter, DiscoverOptions, RawChat, TranscriptRef } from "./adapters/types.ts";
 import { commitsBetween, relativeTo, tips, type Repo } from "./git.ts";
 import { commandReadsEnvFile, createRedactor, isEnvFile } from "./redact.ts";
-import { SHELL_TOOLS, shellWrites } from "./shell.ts";
+import { SHELL_TOOLS, type ShellWrite, shellWrites } from "./shell.ts";
 import {
   FORMAT,
   indexSession,
@@ -201,10 +201,22 @@ function addedLines(text: string): string[] {
   return lines;
 }
 
-/** A stored, repository-relative path and a path as a shell command wrote it (relative to its folder, or absolute). */
-function sameWritten(stored: string, written: string): boolean {
-  const path = written.replaceAll("\\", "/");
-  return path === stored || path.endsWith(`/${stored}`) || stored.endsWith(`/${path}`);
+/**
+ * The write a shell command made to a stored, repository-relative path. A written path is relative to the command's
+ * folder, or absolute (`~/...` once stored), so it may be longer or shorter than the stored one. When several writes
+ * fit, the closest wins: the same path, else the shortest that ends with the stored path (the fewest folders above
+ * the repository), else the longest the stored path ends with. One file never takes another file's lines.
+ */
+function ownWrite(stored: string, writes: readonly ShellWrite[]): ShellWrite | undefined {
+  let longer: ShellWrite | undefined;
+  let shorter: ShellWrite | undefined;
+  for (const write of writes) {
+    const path = write.path.replaceAll("\\", "/");
+    if (path === stored) return write;
+    if (path.endsWith(`/${stored}`) && (longer === undefined || path.length < longer.path.length)) longer = write;
+    else if (stored.endsWith(`/${path}`) && (shorter === undefined || path.length > shorter.path.length)) shorter = write;
+  }
+  return longer ?? shorter;
 }
 
 /** One file a chat changed in one event, with the lines the event says it added (empty when it does not say). */
@@ -222,11 +234,12 @@ export function chatEdits(session: StoredSession): ChatEdit[] {
     if (event.at === null) continue;
     // A shell command's text is the command, not a diff: the lines it wrote are in its heredocs and echoes.
     const patched = addedLines(event.text);
-    const writes = event.tool !== undefined && SHELL_TOOLS.has(event.tool) ? shellWrites(event.text) : [];
+    // Stored text has the home folder written as `~`: a path under it is still a known path.
+    const writes = event.tool !== undefined && SHELL_TOOLS.has(event.tool) ? shellWrites(event.text, { tildeIsHome: true }) : [];
     for (const file of event.files ?? []) {
       if (file.how !== "edit") continue;
       // Each file gets only the lines written to it, plus any patch lines the event carries.
-      const own = writes.find((write) => sameWritten(file.path, write.path));
+      const own = ownWrite(file.path, writes);
       edits.push({ at: Date.parse(event.at), event: event.n, path: file.path, added: own === undefined ? patched : [...patched, ...own.added] });
     }
   }

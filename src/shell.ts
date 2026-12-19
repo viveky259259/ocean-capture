@@ -40,7 +40,7 @@ interface PendingHeredoc {
  * Splits a shell script into simple commands with their words, redirections and heredoc bodies. Covers what agents
  * write (quotes, escapes, `&&`, pipes, heredocs, `$(...)`); anything it cannot read is marked dynamic, never guessed.
  */
-function parse(script: string): Command[] {
+function parse(script: string, tildeIsHome: boolean): Command[] {
   const commands: Command[] = [];
   let depth = 0;
   let command: Command = { words: [], redirects: [], stdin: [], depth };
@@ -177,7 +177,9 @@ function parse(script: string): Command[] {
       i = end;
     } else {
       const w = current();
-      if (c === "*" || c === "?" || c === "[" || (c === "~" && w.text.length === 0)) w.dynamic = true;
+      // `~user` and, in a live command, `~` itself name a folder the text does not say.
+      const homeTilde = tildeIsHome && /^(?:[/\s;&|()<>]|$)/.test(script[i + 1] ?? "");
+      if (c === "*" || c === "?" || c === "[" || (c === "~" && w.text.length === 0 && !homeTilde)) w.dynamic = true;
       w.text += c;
       i += 1;
     }
@@ -248,13 +250,23 @@ function inPlaceFiles(name: string, args: readonly Word[]): Word[] | null {
   return scriptGiven ? rest : rest.slice(1);
 }
 
+export interface ShellWritesOptions {
+  /**
+   * The text was stored with the user's home folder written as `~` (see redact.ts), so a leading `~/` is that known
+   * folder, not something to guess at, and a path under it is as good as an absolute one.
+   */
+  tildeIsHome?: boolean;
+}
+
 /**
  * The files a shell command writes, as far as its text says: output redirection (`>`, `>>`), `tee`, `sed -i`,
  * `perl -i`, `cp`, `mv`, `rm`, `touch`, `git mv`, `git rm`. Paths are as written, joined to a `cd` the same command
  * made. A path built from a variable or a glob is left out: Capture does not guess. A program that edits files
  * itself (a formatter, `npm install`, a Python script) is not seen.
  */
-export function shellWrites(script: string): ShellWrite[] {
+export function shellWrites(script: string, options: ShellWritesOptions = {}): ShellWrite[] {
+  const tildeIsHome = options.tildeIsHome === true;
+  const rooted = (path: string): boolean => isAbsolute(path) || (tildeIsHome && (path === "~" || path.startsWith("~/")));
   // A patch sent through the shell (`apply_patch`) is code, not shell: its `=>` and `>` write nothing. Its files
   // are read from the patch headers.
   if (script.includes("*** Begin Patch")) return [];
@@ -264,7 +276,7 @@ export function shellWrites(script: string): ShellWrite[] {
   const add = (target: Word, added: readonly string[]): void => {
     if (target.dynamic || target.text.length === 0 || target.text.startsWith("/dev/")) return;
     let path = target.text;
-    if (!isAbsolute(path)) {
+    if (!rooted(path)) {
       if (folder === null) return;
       path = folder.length === 0 ? posix.normalize(path) : posix.join(folder, path);
     }
@@ -274,7 +286,7 @@ export function shellWrites(script: string): ShellWrite[] {
   };
 
   const outer: (string | null)[] = [];
-  for (const command of parse(script)) {
+  for (const command of parse(script, tildeIsHome)) {
     // Entering a subshell keeps the folder it started in; leaving it goes back there.
     while (outer.length < command.depth) outer.push(folder);
     while (outer.length > command.depth) folder = outer.pop() ?? null;
@@ -287,7 +299,7 @@ export function shellWrites(script: string): ShellWrite[] {
     if (name === "cd") {
       const target = args[0];
       if (target === undefined || target.dynamic || target.text === "-") folder = null;
-      else if (isAbsolute(target.text)) folder = target.text;
+      else if (rooted(target.text)) folder = posix.normalize(target.text);
       else if (folder !== null) folder = folder.length === 0 ? posix.normalize(target.text) : posix.join(folder, target.text);
       continue;
     }

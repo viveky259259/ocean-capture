@@ -64,15 +64,16 @@ export interface TestRepo {
   json<T>(args: string[]): T;
 }
 
-export function createTestRepo(t: TestContext): TestRepo {
+/** @param options.underHome put the repository inside the fake home folder, so stored paths are written as `~/...`. */
+export function createTestRepo(t: TestContext, options: { underHome?: boolean } = {}): TestRepo {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "capture-test-")));
   t.after(() => rmSync(base, { recursive: true, force: true }));
-  const root = join(base, "project");
   const home = join(base, "home");
+  const root = options.underHome === true ? join(home, "project") : join(base, "project");
   const claudeHome = join(home, ".claude");
   const codexHome = join(home, ".codex");
-  mkdirSync(root);
   mkdirSync(home);
+  mkdirSync(root);
   git(root, "init", "-q", "-b", "main");
   writeRepoFile(root, "src/money.js", MONEY_JS);
   writeRepoFile(root, "README.md", "# project\n");

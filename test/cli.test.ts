@@ -428,6 +428,33 @@ test("files written by shell commands tie a hand-made commit to the chat that wr
   );
 });
 
+test("a shell write by full path still ties the commit to its own chat when the home folder is stored as ~", (t) => {
+  const repo = createTestRepo(t, { underHome: true });
+  const file = join(repo.root, "config.yaml");
+  new ClaudeChat(CLAUDE_ID, repo.root)
+    .user(10, "add integration tests")
+    .tool(15, "Bash", { command: `cat > ${file} <<'EOF'\nname: calc\ndependencies:\nEOF` }, "")
+    .write(repo.claudeHome);
+  // Another chat wrote the same file by full path too, with lines that were not committed.
+  new CodexChat(CODEX_ID, repo.root)
+    .user(12, "sketch a config")
+    .shell(18, `echo 'name: something-else' > ${file}`, "")
+    .write(repo.codexHome);
+  writeRepoFile(repo.root, "config.yaml", ["name: calc", "dependencies:", ""].join("\n"));
+  const sha = commitAll(repo.root, "add integration tests", 200);
+  repo.run(["capture"]);
+
+  const stored = repo.json<{ events: { text: string }[] }>(["show", CLAUDE]);
+  assert.ok(stored.events.some((event) => event.text.includes("~/project/config.yaml")), "the stored command has the home folder written as ~");
+  const result = repo.json<WhyResult>(["why", "config.yaml:1"]);
+  assert.equal(result.commits[0]?.sha, sha);
+  assert.deepEqual(
+    result.commits[0]?.chats.map((chat) => [chat.id, chat.link]),
+    [[CLAUDE, "files"]],
+    "the chat whose written lines the commit carries, not the other chat that wrote the file",
+  );
+});
+
 test("one commit carrying two requests' edits: each line names the request that wrote it", (t) => {
   const repo = createTestRepo(t);
   new ClaudeChat(CLAUDE_ID, repo.root)

@@ -37,3 +37,28 @@ test("a patch run through the shell keeps its added lines", () => {
   const edits = chatEdits(session([{ n: 1, at, kind: "tool", tool: "shell", text, files: [{ path: "src/a.ts", how: "edit" }] }]));
   assert.deepEqual(edits.map((edit) => [edit.path, edit.added]), [["src/a.ts", ["const fresh = compute();"]]]);
 });
+
+test("a stored command keeps its lines when the home folder was written as ~", () => {
+  // Stored text is redacted: /Users/me/repo/src/a.ts is stored as ~/repo/src/a.ts.
+  const text = "cat > ~/repo/src/a.ts <<EOF\nconst fresh = compute();\nEOF";
+  const edits = chatEdits(session([{ n: 1, at, kind: "tool", tool: "Bash", text, files: [{ path: "src/a.ts", how: "edit" }] }]));
+  assert.deepEqual(edits.map((edit) => [edit.path, edit.added]), [["src/a.ts", ["const fresh = compute();"]]]);
+});
+
+test("a cd into the home folder written as ~ still places the files after it", () => {
+  const text = "cd ~/repo && echo 'const fresh = compute();' > src/a.ts";
+  const edits = chatEdits(session([{ n: 1, at, kind: "tool", tool: "Bash", text, files: [{ path: "src/a.ts", how: "edit" }] }]));
+  assert.deepEqual(edits.map((edit) => [edit.path, edit.added]), [["src/a.ts", ["const fresh = compute();"]]]);
+});
+
+test("a file gets the lines of its own write, not of another file whose path it ends with", () => {
+  const text = "echo 'root index line' > index.ts\necho 'nested index line' > src/index.ts";
+  const edits = chatEdits(session([{ n: 1, at, kind: "tool", tool: "Bash", text, files: [{ path: "index.ts", how: "edit" }, { path: "src/index.ts", how: "edit" }] }]));
+  assert.deepEqual(edits.map((edit) => [edit.path, edit.added]), [["index.ts", ["root index line"]], ["src/index.ts", ["nested index line"]]]);
+});
+
+test("under ~, a file takes the closest write, not a deeper file with the same name", () => {
+  const text = "echo 'root index line' > ~/repo/index.ts\necho 'nested index line' > ~/repo/src/index.ts";
+  const edits = chatEdits(session([{ n: 1, at, kind: "tool", tool: "Bash", text, files: [{ path: "index.ts", how: "edit" }, { path: "src/index.ts", how: "edit" }] }]));
+  assert.deepEqual(edits.map((edit) => [edit.path, edit.added]), [["index.ts", ["root index line"]], ["src/index.ts", ["nested index line"]]]);
+});
