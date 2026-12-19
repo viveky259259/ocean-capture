@@ -197,6 +197,8 @@ export interface BlameResult {
   commit: CommitInfo | null;
   /** What the file was called in that commit. */
   path: string;
+  /** The line as it is now. */
+  text: string;
 }
 
 /** The commit that last changed one line. Throws a CaptureError a person can act on when the line cannot be blamed. */
@@ -211,6 +213,33 @@ export function blameLine(root: string, path: string, line: number): BlameResult
   const sha = lines[0]?.split(" ")[0] ?? "";
   const field = (name: string): string => lines.find((entry) => entry.startsWith(`${name} `))?.slice(name.length + 1) ?? "";
   const filename = field("filename") || path;
-  if (/^0+$/.test(sha)) return { commit: null, path: filename };
-  return { commit: { sha, at: Number(field("committer-time")) * 1000, author: field("author"), subject: field("summary"), files: [] }, path: filename };
+  // Porcelain output ends with the line itself, after a tab.
+  const text = lines.find((entry) => entry.startsWith("\t"))?.slice(1) ?? "";
+  if (/^0+$/.test(sha)) return { commit: null, path: filename, text };
+  return { commit: { sha, at: Number(field("committer-time")) * 1000, author: field("author"), subject: field("summary"), files: [] }, path: filename, text };
+}
+
+/** The commits every branch and every checkout's HEAD point at: what a capture has seen of the history. */
+export function tips(repo: Repo): string[] {
+  const found = new Set<string>();
+  for (const line of (tryGit(repo.root, ["for-each-ref", "--format=%(objectname)", "refs/heads"]) ?? "").split("\n")) if (line.trim().length > 0) found.add(line.trim());
+  for (const checkout of repo.checkouts) {
+    const head = tryGit(checkout, ["rev-parse", "--verify", "--quiet", "HEAD"])?.trim();
+    if (head !== undefined && head.length > 0) found.add(head);
+  }
+  return [...found].sort();
+}
+
+/** True when no commit in `known` has `sha` in its history: the commit was made after they were recorded. */
+export function newerThan(root: string, sha: string, known: readonly string[]): boolean {
+  if (known.length === 0) return true;
+  let output = tryGit(root, ["rev-list", "--max-count=1", sha, "--not", ...known]);
+  if (output === null) {
+    // A recorded tip that is gone (a deleted branch after gc, another repository's store) makes rev-list fail:
+    // ask again with the tips that still exist. With none left, nothing is claimed.
+    const present = known.filter((tip) => tryGit(root, ["cat-file", "-e", `${tip}^{commit}`]) !== null);
+    if (present.length === 0 || present.length === known.length) return false;
+    output = tryGit(root, ["rev-list", "--max-count=1", sha, "--not", ...present]);
+  }
+  return output !== null && output.trim().length > 0;
 }

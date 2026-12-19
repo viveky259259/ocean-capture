@@ -1,4 +1,5 @@
-import { blameLine, fileHistory, type CommitInfo, type Repo } from "./git.ts";
+import { chatEdits, requestAt } from "./capture.ts";
+import { blameLine, fileHistory, newerThan, type CommitInfo, type Repo } from "./git.ts";
 import type { Index, LinkHow, Store, StoredEvent, StoredSession } from "./store.ts";
 
 const LINK_RANK: Record<LinkHow, number> = { "commit-output": 0, files: 1, time: 2 };
@@ -9,6 +10,9 @@ export const LINK_TEXT: Record<LinkHow, string> = {
   time: "weak: the commit was made while the chat was running",
 };
 
+/** The shortest part of a line that can tie it to the edit that added it. */
+const MIN_PIECE = 12;
+
 /** With several agents in one repository many chats are "running" at any commit; listing them all explains nothing. */
 const MAX_WEAK_CHATS = 3;
 
@@ -18,7 +22,12 @@ export interface WhyChat {
   title: string | null;
   link: LinkHow;
   request: WhyRequest | null;
-  /** Earlier requests of the same chat that edited this file before the commit: a short "yes, commit" needs them. */
+  /** True when `request` is the one whose edit wrote the asked line, found by the line's text; false when it is the commit's request. */
+  wroteLine: boolean;
+  /**
+   * The chat's other requests that edited this file before the commit: a short "yes, commit" needs them. With
+   * `wroteLine`, they can include requests after `request`.
+   */
   earlier: WhyRequest[];
 }
 
@@ -39,6 +48,8 @@ export interface WhyCommit {
   chats: WhyChat[];
   /** Chats that were only running at the time, beyond the few listed: a weak link that many chats can share. */
   moreRunning: number;
+  /** No chat is linked and the last `capture` had not seen the commit (made or fetched since): capturing again may link one. */
+  afterCapture: boolean;
 }
 
 export interface WhyResult {
@@ -51,6 +62,8 @@ export interface WhyResult {
   uncommitted: WhyChat[];
   /** True when at least one chat explains the file or line. */
   explained: boolean;
+  /** True when a listed commit has no chat because it was made after the last `capture`. */
+  afterCapture: boolean;
 }
 
 function requestOf(session: StoredSession, n: number | null): WhyRequest | null {
@@ -59,7 +72,23 @@ function requestOf(session: StoredSession, n: number | null): WhyRequest | null 
 }
 
 function chatFor(session: StoredSession, how: LinkHow, requestNumber: number | null): WhyChat {
-  return { id: session.id, agent: session.agent, title: session.title, link: how, request: requestOf(session, requestNumber), earlier: [] };
+  return { id: session.id, agent: session.agent, title: session.title, link: how, request: requestOf(session, requestNumber), wroteLine: false, earlier: [] };
+}
+
+/**
+ * The request whose edit wrote this line before the commit: the last edit of the file whose added text is the line,
+ * or a piece of it (an edit can change part of a line). Null when no edit says what it added in a way that matches.
+ */
+function lineRequest(session: StoredSession, names: ReadonlySet<string>, text: string, upTo: number): number | null {
+  const line = text.trim();
+  if (line.length < 4) return null;
+  const edits = chatEdits(session).filter((candidate) => candidate.at <= upTo && names.has(candidate.path));
+  // The line exactly as an edit added it first; a piece of it only when the piece is long enough to mean something,
+  // so a common line such as `} else {` is not credited to whichever edit last added one.
+  const edit =
+    edits.findLast((candidate) => candidate.added.includes(line)) ??
+    edits.findLast((candidate) => candidate.added.some((added) => Math.min(added.length, line.length) >= MIN_PIECE && (line.includes(added) || added.includes(line))));
+  return edit === undefined ? null : requestAt(session.requests, edit.event);
 }
 
 /** The chats and commits behind a file, or behind one line of it. Git decides the commits; the store explains them. */
@@ -73,11 +102,13 @@ export function why(repo: Repo, store: Store, file: string, line: number | null,
 
   let found: { commit: CommitInfo; path: string }[];
   let uncommittedLine = false;
+  let lineText: string | null = null;
   if (line === null) {
     found = fileHistory(repo.root, file, limit).map((commit) => ({ commit, path: commit.files[0]?.path ?? file }));
   } else {
     const blamed = blameLine(repo.root, file, line);
     uncommittedLine = blamed.commit === null;
+    lineText = blamed.text;
     found = blamed.commit === null ? [] : [{ commit: blamed.commit, path: blamed.path }];
   }
 
@@ -99,10 +130,18 @@ export function why(repo: Repo, store: Store, file: string, line: number | null,
       if (session === null) continue;
       const chat = chatFor(session, link.how, link.request);
       if (link.how !== "time") {
+        // For one line, the request that wrote it beats the commit's request, which is only the last one that edited the commit's files.
+        const names = new Set([file, path]);
+        const wrote = lineText === null ? null : lineRequest(session, names, lineText, commit.at + 999);
+        if (wrote !== null) {
+          chat.request = requestOf(session, wrote);
+          chat.wroteLine = true;
+        }
+        const chosen = chat.request?.n ?? null;
         const before = new Set<number>();
-        for (const name of new Set([file, path])) {
+        for (const name of names) {
           for (const touch of index.touches[name] ?? []) {
-            if (touch.id === link.id && touch.request !== null && touch.request !== link.request && (touch.at ?? "") <= new Date(commit.at + 999).toISOString()) before.add(touch.request);
+            if (touch.id === link.id && touch.request !== null && touch.request !== chosen && (touch.at ?? "") <= new Date(commit.at + 999).toISOString()) before.add(touch.request);
           }
         }
         chat.earlier = [...before]
@@ -113,7 +152,9 @@ export function why(repo: Repo, store: Store, file: string, line: number | null,
       chats.push(chat);
       explainedBy.add(link.id);
     }
-    commits.push({ sha: commit.sha, at: new Date(commit.at).toISOString(), author: commit.author, subject: commit.subject, path, chats, moreRunning });
+    // Unknown (false) for a store written before tips were recorded.
+    const afterCapture = chats.length === 0 && index.tips !== undefined && newerThan(repo.root, commit.sha, index.tips);
+    commits.push({ sha: commit.sha, at: new Date(commit.at).toISOString(), author: commit.author, subject: commit.subject, path, chats, moreRunning, afterCapture });
   }
 
   const uncommitted: WhyChat[] = [];
@@ -129,7 +170,15 @@ export function why(repo: Repo, store: Store, file: string, line: number | null,
     }
   }
   uncommitted.sort((a, b) => (b.request?.at ?? "").localeCompare(a.request?.at ?? ""));
-  return { file, line, uncommittedLine, commits, uncommitted, explained: explainedBy.size > 0 || uncommitted.length > 0 };
+  return {
+    file,
+    line,
+    uncommittedLine,
+    commits,
+    uncommitted,
+    explained: explainedBy.size > 0 || uncommitted.length > 0,
+    afterCapture: commits.some((commit) => commit.afterCapture),
+  };
 }
 
 export interface SearchHit {
