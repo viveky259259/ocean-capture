@@ -148,6 +148,14 @@ test("share --delete asks, signs in with the write scope, and sends DELETE for t
   assert.ok(!h.out.join("").includes(hub.token) && !h.err.join("").includes(hub.token));
 });
 
+test("share --delete asks for the hub's audience too, when CAPTURE_AUTH_RESOURCE is set", async (t) => {
+  const audience = "https://hub-api.example.test";
+  const hub = await startFakeHub(t, { audience });
+  const h = harness(hub, true);
+  h.deps.env["CAPTURE_AUTH_RESOURCE"] = audience;
+  assert.equal(await unshare(deleteInput(), h.deps), EXIT_OK);
+});
+
 test("share --delete: a 'no' deletes nothing and does not sign in; --yes does not ask; --json prints the result", async (t) => {
   const declinedHub = await startFakeHub(t);
   const declined = harness(declinedHub, false);
