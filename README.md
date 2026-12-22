@@ -209,10 +209,19 @@ Settings, from the environment (your hub's operator gives the values; there are 
 | `CAPTURE_AUTH_CLIENT_ID` | The sign-in client id for Capture |
 | `CAPTURE_AUTH_DEVICE_URL` | The device authorization endpoint (RFC 8628) |
 | `CAPTURE_AUTH_TOKEN_URL` | The token endpoint |
+| `CAPTURE_AUTH_RESOURCE` | Optional: the hub's API audience, an https URL |
 
 The sign-in asks for the scope `ocean:agent-chat:write`, which the hub requires to accept or delete a chat; if your
 account lacks it, the hub answers 403 and Capture says to ask your Ocean admin for it.
-Every address must be https (plain http only for `localhost` or `127.0.0.1`). It also needs `gh`, signed in to
+
+Set `CAPTURE_AUTH_RESOURCE` when your sign-in service puts the hub's audience in a token only if the client asks for
+it. Capture then sends it as the `resource` parameter (RFC 8707) when the sign-in starts and each time it asks for the
+token. For an Ocean hub it is the value of `OCEAN_BACKEND_AUDIENCE`, copied exactly: the hub compares it as text, so a
+missing or extra `/` at the end fails. If the hub answers 401 after a sign-in that worked, check this setting first.
+Unset, Capture sends no `resource`. Not measured: WorkOS does not document `resource` for the device flow, so no real
+token has yet shown that it is honoured there.
+
+Every address must be https (plain http only for `localhost` or `127.0.0.1`, and never for `CAPTURE_AUTH_RESOURCE`). It also needs `gh`, signed in to
 GitHub. Not yet: the sign-in is not remembered, so each share signs in again, and the token is held in memory
 only for that one upload or delete.
 

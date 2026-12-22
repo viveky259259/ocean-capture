@@ -166,6 +166,8 @@ export interface AuthConfig {
   /** RFC 8628 device authorization endpoint. */
   deviceUrl: string;
   tokenUrl: string;
+  /** The hub's API audience, sent as the RFC 8707 `resource`; undefined sends none. */
+  resource?: string | undefined;
 }
 
 export interface SignInDeps {
@@ -214,11 +216,13 @@ export async function signIn(config: AuthConfig, deps: SignInDeps): Promise<stri
     headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
     body: new URLSearchParams(fields).toString(),
   });
-  const started = await post(deps, config.deviceUrl, form({ client_id: config.clientId, scope: AGENT_CHAT_WRITE_SCOPE }), "sign-in");
+  const resource: Record<string, string> = config.resource === undefined ? {} : { resource: config.resource };
+  const settings = (url: string): string => (config.resource === undefined ? `CAPTURE_AUTH_CLIENT_ID and ${url}` : `CAPTURE_AUTH_CLIENT_ID, ${url} and CAPTURE_AUTH_RESOURCE`);
+  const started = await post(deps, config.deviceUrl, form({ client_id: config.clientId, scope: AGENT_CHAT_WRITE_SCOPE, ...resource }), "sign-in");
   const device = await readJson(started);
   const { device_code: deviceCode, user_code: userCode, verification_uri: uri, verification_uri_complete: complete } = device;
   if (!started.ok || typeof deviceCode !== "string" || typeof userCode !== "string" || typeof uri !== "string") {
-    throw hubError(`sign-in could not start (${started.status}${typeof device["error"] === "string" ? `: ${oneLine(device["error"])}` : ""}).`, "Check CAPTURE_AUTH_CLIENT_ID and CAPTURE_AUTH_DEVICE_URL.");
+    throw hubError(`sign-in could not start (${started.status}${typeof device["error"] === "string" ? `: ${oneLine(device["error"])}` : ""}).`, `Check ${settings("CAPTURE_AUTH_DEVICE_URL")}.`);
   }
   deps.stderr(`To sign in, open ${oneLine(uri, 500)} and enter the code ${oneLine(userCode, 32)}${typeof complete === "string" ? `\n(or open ${oneLine(complete, 500)})` : ""}\nWaiting for you to sign in...\n`);
   const lifetime = typeof device["expires_in"] === "number" && device["expires_in"] > 0 ? device["expires_in"] : 900;
@@ -227,7 +231,7 @@ export async function signIn(config: AuthConfig, deps: SignInDeps): Promise<stri
   for (;;) {
     if (deps.now() + interval * 1000 > deadline) throw hubError("the sign-in code expired before you signed in.", "Run `capture share` again and sign in within the time shown.");
     await deps.sleep(interval * 1000);
-    const answer = await post(deps, config.tokenUrl, form({ grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: deviceCode, client_id: config.clientId }), "sign-in");
+    const answer = await post(deps, config.tokenUrl, form({ grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: deviceCode, client_id: config.clientId, ...resource }), "sign-in");
     const value = await readJson(answer);
     if (answer.ok && typeof value["access_token"] === "string" && value["access_token"].length > 0) return value["access_token"];
     const error = typeof value["error"] === "string" ? value["error"] : `status ${answer.status}`;
@@ -238,7 +242,7 @@ export async function signIn(config: AuthConfig, deps: SignInDeps): Promise<stri
     }
     if (error === "access_denied") throw hubError("sign-in was declined.", "Nothing was sent. Run `capture share` again to retry.");
     if (error === "expired_token") throw hubError("the sign-in code expired before you signed in.", "Run `capture share` again and sign in within the time shown.");
-    throw hubError(`sign-in failed (${oneLine(error)}).`, "Check CAPTURE_AUTH_CLIENT_ID and CAPTURE_AUTH_TOKEN_URL.");
+    throw hubError(`sign-in failed (${oneLine(error)}).`, `Check ${settings("CAPTURE_AUTH_TOKEN_URL")}.`);
   }
 }
 
@@ -355,6 +359,28 @@ function endpoint(name: string, raw: string | undefined, originOnly: boolean): s
   return originOnly ? url.origin : url.href;
 }
 
+/**
+ * CAPTURE_AUTH_RESOURCE, or undefined when it is unset or blank. It is an identifier the hub compares as text, not an
+ * address Capture opens, so it is returned as given: `URL.href` would add a slash to an origin. RFC 8707 forbids a
+ * fragment, and the hub's audience is always https, so plain http is refused even for this machine.
+ */
+function resourceIndicator(raw: string | undefined): string | undefined {
+  const name = "CAPTURE_AUTH_RESOURCE";
+  const value = raw?.trim() ?? "";
+  if (value.length === 0) return undefined;
+  const hint = `Set ${name} to the API audience your Ocean hub gives, exactly as given, or unset it.`;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new CaptureError(EXIT_USAGE, `${name} is not a URL: '${oneLine(value, 100)}'.`, hint);
+  }
+  if (url.protocol !== "https:" || url.username.length > 0 || url.password.length > 0 || value.includes("#")) {
+    throw new CaptureError(EXIT_USAGE, `${name} must be an https URL without a user name, password or fragment.`, hint);
+  }
+  return value;
+}
+
 /** How much of each turn the preview before the question shows: lines per turn, characters per line, and turns. */
 export const PREVIEW_LINES = 8;
 export const PREVIEW_LINE_CHARS = 200;
@@ -406,6 +432,7 @@ function hubSettings(hubFlag: string | undefined, env: NodeJS.ProcessEnv): { hub
       clientId,
       deviceUrl: endpoint("CAPTURE_AUTH_DEVICE_URL", env["CAPTURE_AUTH_DEVICE_URL"], false),
       tokenUrl: endpoint("CAPTURE_AUTH_TOKEN_URL", env["CAPTURE_AUTH_TOKEN_URL"], false),
+      resource: resourceIndicator(env["CAPTURE_AUTH_RESOURCE"]),
     },
   };
 }

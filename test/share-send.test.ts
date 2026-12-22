@@ -159,6 +159,66 @@ test("the sign-in asks for the agent-chat write scope, named once for every clie
   assert.equal(new URLSearchParams(device?.body ?? "").get("scope"), AGENT_CHAT_WRITE_SCOPE);
 });
 
+test("CAPTURE_AUTH_RESOURCE is asked for, exactly as given, when the sign-in starts and at every poll", async (t) => {
+  // The hub compares `aud` as text, so an origin must not gain the trailing slash URL parsing would add.
+  for (const audience of ["https://hub-api.example.test", "https://hub-api.example.test/v1?tenant=a"]) {
+    const hub = await startFakeHub(t, { pending: 1, audience });
+    const h = harness(hub, null, { env: { ...hub.env, CAPTURE_AUTH_RESOURCE: ` ${audience} ` } });
+    assert.equal(await share(input({ yes: true }), h.deps), EXIT_OK);
+    assert.deepEqual(
+      hub.requests.filter((request) => request.path.startsWith("/oauth/")).map((request) => [request.path, new URLSearchParams(request.body).getAll("resource")]),
+      [
+        ["/oauth/device", [audience]],
+        ["/oauth/token", [audience]],
+        ["/oauth/token", [audience]],
+      ],
+    );
+  }
+});
+
+test("without CAPTURE_AUTH_RESOURCE, or with a blank one, the sign-in sends exactly what it did before the setting existed", async (t) => {
+  for (const resource of [undefined, "", "  "]) {
+    const hub = await startFakeHub(t, { pending: 0 });
+    const h = harness(hub, null, { env: { ...hub.env, CAPTURE_AUTH_RESOURCE: resource } });
+    assert.equal(await share(input({ yes: true }), h.deps), EXIT_OK);
+    assert.deepEqual(
+      hub.requests.slice(0, 2).map((request) => request.body),
+      ["client_id=client_fake&scope=ocean%3Aagent-chat%3Awrite", "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=device-code-1&client_id=client_fake"],
+    );
+  }
+});
+
+test("CAPTURE_AUTH_RESOURCE must be an https URL without a user name, password or fragment, checked before anything is sent", async (t) => {
+  const hub = await startFakeHub(t);
+  for (const resource of ["hub-api", "http://hub-api.example.test", "http://localhost:8787", "https://user:pw@hub-api.example.test", "https://hub-api.example.test/#v1", "https://hub-api.example.test/#"]) {
+    const h = harness(hub, null, { env: { ...hub.env, CAPTURE_AUTH_RESOURCE: resource } });
+    await assert.rejects(
+      share(input({ yes: true }), h.deps),
+      (error: unknown) => error instanceof CaptureError && error.exitCode === EXIT_USAGE && /CAPTURE_AUTH_RESOURCE/.test(error.message) && /or unset it/.test(error.hint) && !`${error.message}${error.hint}`.includes("user:pw"),
+      resource,
+    );
+    assert.deepEqual(h.ghCalls, []);
+  }
+  assert.deepEqual(hub.requests, []);
+});
+
+test("a sign-in service that refuses the audience points at CAPTURE_AUTH_RESOURCE, and only when it is set", async (t) => {
+  for (const refusedAt of ["/oauth/device", "/oauth/token"]) {
+    for (const resource of ["https://hub-api.example.test", undefined]) {
+      const hub = await startFakeHub(t, { pending: 0 });
+      const h = harness(hub, null, {
+        env: { ...hub.env, CAPTURE_AUTH_RESOURCE: resource },
+        fetch: async (url, init) => (String(url).endsWith(refusedAt) ? Response.json({ error: "invalid_target" }, { status: 400 }) : globalThis.fetch(url, init)),
+      });
+      await assert.rejects(
+        share(input({ yes: true }), h.deps),
+        (error: unknown) => error instanceof CaptureError && error.exitCode === EXIT_HUB && /invalid_target/.test(error.message) && error.hint.includes("CAPTURE_AUTH_RESOURCE") === (resource !== undefined),
+        refusedAt,
+      );
+    }
+  }
+});
+
 test("a 403 says the sign-in lacks the write permission, and what to ask an admin for", async (t) => {
   const hub = await startFakeHub(t, { pending: 0, uploadStatus: 403, uploadBody: { error: "insufficient_scope" } });
   await assert.rejects(
