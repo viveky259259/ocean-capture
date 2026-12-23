@@ -423,6 +423,7 @@ function run(argv: readonly string[]): number | Promise<number> {
       const repo = openRepo(cwd);
       const store = Store.locate(repo, values.store, process.env);
       store.requireExisting();
+      refreshBeforeShare(repo, store);
       const session = store.resolveSession(id);
       const given = values["github-repo"];
       if (given !== undefined && !/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(given)) throw usage(`--github-repo must be owner/name, got '${given}'.`);
@@ -442,6 +443,25 @@ function run(argv: readonly string[]): number | Promise<number> {
     }
     default:
       throw usage(`Unknown command '${command}'.`);
+  }
+}
+
+/**
+ * Captures once more before a share. The commit hook runs in the middle of a chat, so whatever was said after the
+ * last commit is not stored yet. A refresh that fails never stops a share: the preview shows exactly what will go.
+ */
+function refreshBeforeShare(repo: Repo, store: Store): void {
+  try {
+    const { warnings } = capture(repo, store, {
+      agents: [],
+      sinceDays: DEFAULT_SINCE_DAYS,
+      graceMinutes: DEFAULT_GRACE_MINUTES,
+      config: store.readConfig(),
+      env: process.env,
+    });
+    for (const warning of warnings) process.stderr.write(`capture: ${warning}\n`);
+  } catch (error: unknown) {
+    process.stderr.write(`capture: the chat could not be refreshed (${error instanceof Error ? error.message : String(error)}); sharing the copy stored earlier.\n`);
   }
 }
 
