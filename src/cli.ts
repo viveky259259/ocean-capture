@@ -56,8 +56,8 @@ Options:
 Exit codes: 0 done, 1 nothing found, 2 wrong usage, 3 not a git repository, or git or gh failed, 4 store missing or
 unreadable, 5 share: sign-in or the hub failed, 6 share: not sent (declined, refused, or not fit to send).
 No network: only \`capture share\` uses the network, and only when you run it. It signs in with
-CAPTURE_AUTH_CLIENT_ID, CAPTURE_AUTH_DEVICE_URL and CAPTURE_AUTH_TOKEN_URL, and what it sends is private to
-Ocean review, never posted on the pull request.
+CAPTURE_AUTH_CLIENT_ID, CAPTURE_AUTH_DEVICE_URL, CAPTURE_AUTH_TOKEN_URL and, if your hub gives one,
+CAPTURE_AUTH_RESOURCE, and what it sends is private to Ocean review, never posted on the pull request.
 `;
 
 function usage(message: string, hint = "Run `capture --help` to see the commands."): CaptureError {

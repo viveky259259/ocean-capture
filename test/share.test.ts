@@ -34,7 +34,7 @@ const GOLDEN_EVENTS: Omit<StoredEvent, "n">[] = [
 ];
 
 function shareEnv(gh: { dir: string }): Record<string, string | undefined> {
-  return { PATH: `${gh.dir}${delimiter}${process.env["PATH"] ?? ""}`, CAPTURE_HUB: undefined, CAPTURE_AUTH_CLIENT_ID: undefined, CAPTURE_AUTH_DEVICE_URL: undefined, CAPTURE_AUTH_TOKEN_URL: undefined };
+  return { PATH: `${gh.dir}${delimiter}${process.env["PATH"] ?? ""}`, CAPTURE_HUB: undefined, CAPTURE_AUTH_CLIENT_ID: undefined, CAPTURE_AUTH_DEVICE_URL: undefined, CAPTURE_AUTH_TOKEN_URL: undefined, CAPTURE_AUTH_RESOURCE: undefined };
 }
 
 function session(events: Omit<StoredEvent, "n">[], agent = "claude-code"): Parameters<typeof buildShareBody>[0] {
