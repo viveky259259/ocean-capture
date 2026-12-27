@@ -40,6 +40,24 @@ test("share sends what was said after the last capture", (t) => {
   assert.equal(body.turns.at(-1)?.at, at(40));
 });
 
+test("share says how many messages were added since the last capture, and only when some were", (t) => {
+  const repo = createTestRepo(t);
+  const chat = chatThatWentOn(repo);
+  assert.match(dryRun(repo, "claude-5e6f7a8b9c").stderr, /2 messages added since the last capture/);
+  // That dry run captured them, so a second one has nothing to report.
+  assert.equal(dryRun(repo, "claude-5e6f7a8b9c").stderr, "");
+  chat.user(50, "One more.").think(55, "Not a message.");
+  chat.write(repo.claudeHome);
+  assert.match(dryRun(repo, "claude-5e6f7a8b9c").stderr, /1 message added since the last capture/);
+});
+
+test("a chat captured for the first time by share reports nothing added", (t) => {
+  const repo = createTestRepo(t);
+  assert.equal(repo.run(["run", "--quiet"]).status, EXIT_OK);
+  new ClaudeChat("00000000-0000-4000-8000-005e6f7a8b9c", repo.root).user(10, "Round refunds down.").write(repo.claudeHome);
+  assert.equal(dryRun(repo, "claude-5e6f7a8b9c").stderr, "");
+});
+
 test("the refresh keeps the store's choice to leave thinking and tool output out", (t) => {
   const repo = createTestRepo(t);
   const chat = chatThatWentOn(repo);

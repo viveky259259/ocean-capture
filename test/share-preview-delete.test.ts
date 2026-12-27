@@ -206,3 +206,16 @@ test("capture share --delete end to end, and its usage errors", async (t) => {
   assert.equal(both.status, EXIT_USAGE);
   assert.match(both.stderr, /--delete takes a hub chat id instead of a stored chat/);
 });
+
+test("messages added since the last capture are counted in the question, and with --yes on stderr", async (t) => {
+  const hub = await startFakeHub(t, { pending: 0 });
+  const asked = harness(hub, false);
+  await assert.rejects(share(input({ added: 2 }), asked.deps), (error: unknown) => error instanceof CaptureError && error.exitCode === EXIT_NOT_SENT);
+  assert.match(asked.asked[0] ?? "", /\n {2}new {10}2 messages added since the last capture\n/);
+  const unasked = harness(hub, null);
+  assert.equal(await share(input({ added: 1, yes: true }), unasked.deps), EXIT_OK);
+  assert.match(unasked.err.join(""), /1 message added since the last capture/);
+  const same = harness(hub, null);
+  assert.equal(await share(input({ added: 0, yes: true }), same.deps), EXIT_OK);
+  assert.doesNotMatch(same.err.join(""), /since the last capture/);
+});
