@@ -12,7 +12,7 @@ import { execFileSync } from "node:child_process";
 
 import { CaptureError, EXIT_GIT, EXIT_HUB, EXIT_NOT_SENT, EXIT_NOTHING_FOUND, EXIT_OK, EXIT_USAGE } from "./errors.ts";
 import { createShareRedactor, SHARE_REDACTION, type Redactor } from "./redact.ts";
-import type { StoredSession } from "./store.ts";
+import type { StoredEvent, StoredSession } from "./store.ts";
 
 export const SHARE_SCHEMA = "ocean.agent-chat.v2";
 /**
@@ -83,6 +83,11 @@ function wellFormed(text: string): string {
 /** Every marker a redactor leaves, Capture's `[redacted: what]` and the bare `[redacted]` of other redactors. */
 const MARKER = /\[redacted(?::[^\]\n]*)?\]/g;
 
+/** The events of a stored chat that a share sends: what the person and the agent said, nothing else. */
+export function messages(session: StoredSession): StoredEvent[] {
+  return session.events.filter((event) => event.kind === "user" || event.kind === "assistant");
+}
+
 /**
  * The upload body for one stored chat: its `user` and `assistant` events in order, redacted again with the share
  * redactor, trimmed to 256 KiB, and checked. Throws (exit 6) for a chat with no request, and for one where a
@@ -90,8 +95,7 @@ const MARKER = /\[redacted(?::[^\]\n]*)?\]/g;
  */
 export function buildShareBody(session: StoredSession, pullRequest: PullRequestRef, options: { home: string | null; redactor?: Redactor }): BuiltBody {
   const redactor = options.redactor ?? createShareRedactor(options.home);
-  const all: ShareTurn[] = session.events
-    .filter((event) => event.kind === "user" || event.kind === "assistant")
+  const all: ShareTurn[] = messages(session)
     .map((event) => ({ role: event.kind as ShareTurn["role"], at: event.at, text: wellFormed(redactor.clean(event.text)) }));
 
   const turns: ShareTurn[] = [];
@@ -316,6 +320,8 @@ export async function unshare(input: UnshareInput, deps: ShareDeps): Promise<num
 
 export interface ShareInput {
   session: StoredSession;
+  /** Messages the capture just before this share added to the stored chat: an earlier --dry-run did not show them. */
+  added?: number;
   /** `owner/name`, from --github-repo or the origin remote; null when neither names a GitHub repository. */
   repository: string | null;
   pr: number;
@@ -408,14 +414,21 @@ export function formatPreview(turns: readonly ShareTurn[], agent: string): strin
   return `${lines.join("\n")}\n`;
 }
 
+/** What the last capture added, for a person who read an earlier --dry-run; null when it added nothing. */
+function addedNotice(added: number | undefined): string | null {
+  return added === undefined || added <= 0 ? null : `${added} ${added === 1 ? "message" : "messages"} added since the last capture`;
+}
+
 function summary(input: ShareInput, built: BuiltBody, hub: string | null): string {
   const { body, trimmed } = built;
   const requests = body.turns.filter((turn) => turn.role === "user").length;
   const replies = body.turns.length - requests;
   const pr = body.pull_request;
+  const added = addedNotice(input.added);
   return [
     `Chat ${input.session.id} (${body.agent}) for ${pr.repository}#${pr.number} at ${pr.head_sha.slice(0, 7)}${hub === null ? "" : `, to ${hub}`}:`,
     `  turns        ${body.turns.length} turns (${requests} ${requests === 1 ? "request" : "requests"}, ${replies} ${replies === 1 ? "reply" : "replies"})${trimmed === null ? "" : `, the first ${trimmed.kept} of ${trimmed.total}`}`,
+    ...(added === null ? [] : [`  new          ${added}`]),
     `  redactions   ${body.redactions}`,
     "It is private to Ocean review and never posted on the pull request.",
   ].join("\n");
@@ -454,8 +467,11 @@ export async function share(input: ShareInput, deps: ShareDeps): Promise<number>
   }
 
   if (input.dryRun || hub === null || auth === null) {
-    if (input.json) deps.stdout(`${JSON.stringify(built.body, null, 2)}\n`);
-    else deps.stdout(`${summary(input, built, null)}\n\n${JSON.stringify(built.body, null, 2)}\n\nNothing was sent (--dry-run).\n`);
+    if (input.json) {
+      const added = addedNotice(input.added);
+      if (added !== null) deps.stderr(`capture: ${added}.\n`);
+      deps.stdout(`${JSON.stringify(built.body, null, 2)}\n`);
+    } else deps.stdout(`${summary(input, built, null)}\n\n${JSON.stringify(built.body, null, 2)}\n\nNothing was sent (--dry-run).\n`);
     return EXIT_OK;
   }
 

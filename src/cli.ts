@@ -12,7 +12,7 @@ import { EXIT_NOTHING_FOUND, EXIT_OK, EXIT_USAGE, CaptureError } from "./errors.
 import { openRepo, relativeTo, tryGit, type Repo } from "./git.ts";
 import { hookStatus, installHook, removeHook } from "./hook.ts";
 import { LINK_TEXT, search, why, type WhyChat, type WhyResult } from "./query.ts";
-import { githubRepository, runGh, share, unshare, type ShareDeps } from "./share.ts";
+import { githubRepository, messages, runGh, share, unshare, type ShareDeps } from "./share.ts";
 import { Store, type StoredEvent, type StoredSession } from "./store.ts";
 
 // Reading compressed Codex sessions uses a Node feature that prints an "experimental" warning on some versions.
@@ -423,14 +423,17 @@ function run(argv: readonly string[]): number | Promise<number> {
       const repo = openRepo(cwd);
       const store = Store.locate(repo, values.store, process.env);
       store.requireExisting();
+      const before = storedBefore(store, id);
       refreshBeforeShare(repo, store);
       const session = store.resolveSession(id);
+      const added = before?.id === session.id ? messages(session).length - before.messages : 0;
       const given = values["github-repo"];
       if (given !== undefined && !/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(given)) throw usage(`--github-repo must be owner/name, got '${given}'.`);
       const origin = tryGit(repo.root, ["remote", "get-url", "origin"]);
       return share(
         {
           session,
+          added,
           repository: given ?? (origin === null ? null : githubRepository(origin)),
           pr: Number(values.pr),
           dryRun: values["dry-run"],
@@ -443,6 +446,18 @@ function run(argv: readonly string[]): number | Promise<number> {
     }
     default:
       throw usage(`Unknown command '${command}'.`);
+  }
+}
+
+/** How much of the chat was stored before the refresh; null when no single stored chat matches yet. */
+function storedBefore(store: Store, id: string): { id: string; messages: number } | null {
+  try {
+    const session = store.resolveSession(id);
+    return { id: session.id, messages: messages(session).length };
+  } catch (error: unknown) {
+    // The refresh may store the chat; if it does not, the same lookup after it reports the error.
+    if (error instanceof CaptureError) return null;
+    throw error;
   }
 }
 

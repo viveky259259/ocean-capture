@@ -192,7 +192,10 @@ can read why the change was made (ADR-0021 in ocean-platform). It is the only co
   If anything still looks like a secret, nothing is printed or sent. Pattern redaction is still a net, not a
   guarantee: read the `--dry-run` output first.
 - **Up to date.** It captures once more first, so what was said after the last commit is included. If that fails,
-  it says so and shares the copy stored earlier.
+  it says so and shares the copy stored earlier. A chat that goes on after a `--dry-run` therefore sends more than
+  that run showed: when this capture added messages, share says how many, above the question. The commit hook
+  captures too, so messages it stored in between are not counted. Before `--yes`, which does not wait for an
+  answer, run `--dry-run` again once the chat has ended.
 - **Size.** The hub takes at most 256 KiB of chat text. A longer chat keeps its earliest turns that fit, and
   Capture says so. A chat with no request from you is not shared.
 - **It shows what it sends, then asks.** Before anything is sent, it prints every turn that will go, redacted,
